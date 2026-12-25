@@ -10,6 +10,14 @@
 # https://rolichat-backend.onrender.com — it must be set at build time since
 # NEXT_PUBLIC_* vars are baked into the client bundle.
 #
+# iOS Safari first-party cookie mode (recommended on Netlify):
+# iOS Safari ITP restricts third-party cookies when calling *.onrender.com
+# directly from *.netlify.app (Bearer fallback handles auth, too). For native
+# first-party SameSite=Lax cookies on iPhone Safari:
+#   1. Set NEXT_PUBLIC_API_URL=same-origin
+#   2. Set API_PROXY_TARGET=https://rolichat-backend.onrender.com
+#      (next.config.mjs automatically proxies /api/* to API_PROXY_TARGET)
+#
 # NEXT_PUBLIC_RAZORPAY_KEY_ID — optional, only needed once billing goes live
 # (see the backend README's "Turning on billing (Razorpay) later"). Leave
 # unset for now; lib/premium.ts's PREMIUM_PAYMENTS_ENABLED=false keeps every
