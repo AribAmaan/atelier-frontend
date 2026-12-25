@@ -144,6 +144,96 @@ export function prependOlderMessagesPage(existing: ChatMessage[], olderPage: Cha
   return uniqueOlder.length > 0 ? [...uniqueOlder, ...existing] : existing;
 }
 
+export type ProseSegment = {
+  kind: "text" | "code" | "bold" | "action" | "ooc" | "dialogue";
+  text: string;
+};
+
+const SPEAKER_LABEL_ONLY_RE = /^[\p{L}][\p{L}\p{M} .'\u2019-]{0,30}:$/u;
+
+/**
+ * True when an assistant message has no *asterisk* markup at all, yet is
+ * formatted as novel-style quoted dialogue (at least one line opens with a
+ * straight or curly quote and contains a closed quoted span). In that layout,
+ * unquoted runs between quotes are narration beats and can be styled cleanly
+ * as italic actions without altering the stored text.
+ */
+export function usesNovelNarrationFormat(text: string): boolean {
+  if (!text || text.includes("*")) return false;
+  if (!/(^|\n)[ \t]*["\u201c]/.test(text)) return false;
+  return /"[^"\n]+"|\u201c[^\u201d\n]+\u201d/.test(text);
+}
+
+function lineHasBalancedQuotes(line: string): boolean {
+  const straight = (line.match(/"/g) ?? []).length;
+  if (straight % 2 !== 0) return false;
+  const curlyOpen = (line.match(/\u201c/g) ?? []).length;
+  const curlyClose = (line.match(/\u201d/g) ?? []).length;
+  return curlyOpen === curlyClose;
+}
+
+function pushNarrationRun(out: ProseSegment[], raw: string, styleAsAction: boolean) {
+  if (!raw) return;
+  if (!styleAsAction) {
+    out.push({ kind: "text", text: raw });
+    return;
+  }
+  const core = raw.trim();
+  if (!core || !/\p{L}/u.test(core) || SPEAKER_LABEL_ONLY_RE.test(core)) {
+    out.push({ kind: "text", text: raw });
+    return;
+  }
+  const lead = raw.match(/^\s*/)![0];
+  const trail = raw.match(/\s*$/)![0];
+  if (lead) out.push({ kind: "text", text: lead });
+  out.push({ kind: "action", text: core });
+  if (trail) out.push({ kind: "text", text: trail });
+}
+
+/**
+ * Parse a single line of chat prose into styled segments:
+ * `code`, **bold**, *action*, ((OOC)), "straight" / “curly” dialogue.
+ * Also inserts a clean visual separator when an *action* beat is glued directly
+ * to adjacent words (e.g. `*slaps*hey` -> `*slaps*` + ` ` + `hey`).
+ */
+export function parseProseLine(line: string, novelNarrationMode = false): ProseSegment[] {
+  const out: ProseSegment[] = [];
+  const styleUnquoted = novelNarrationMode && lineHasBalancedQuotes(line);
+  const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\(\([^)]+\)\))|("[^"\n]+")|(\u201c[^\u201d\n]+\u201d)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(line))) {
+    if (match.index > lastIndex) {
+      pushNarrationRun(out, line.slice(lastIndex, match.index), styleUnquoted);
+    }
+    const token = match[0];
+    if (token.startsWith("`")) {
+      out.push({ kind: "code", text: token.slice(1, -1) });
+    } else if (token.startsWith("**")) {
+      out.push({ kind: "bold", text: token.slice(2, -2) });
+    } else if (token.startsWith("*")) {
+      const beforeChar = match.index > 0 ? line[match.index - 1] : "";
+      if (beforeChar && /[\p{L}\p{N}]/u.test(beforeChar)) {
+        out.push({ kind: "text", text: " " });
+      }
+      out.push({ kind: "action", text: token.slice(1, -1) });
+      const afterChar = pattern.lastIndex < line.length ? line[pattern.lastIndex] : "";
+      if (afterChar && /[\p{L}\p{N}"\u201c]/u.test(afterChar)) {
+        out.push({ kind: "text", text: " " });
+      }
+    } else if (token.startsWith("((")) {
+      out.push({ kind: "ooc", text: token });
+    } else {
+      out.push({ kind: "dialogue", text: token });
+    }
+    lastIndex = pattern.lastIndex;
+  }
+  if (lastIndex < line.length) {
+    pushNarrationRun(out, line.slice(lastIndex), styleUnquoted);
+  }
+  return out;
+}
+
 /**
  * Wrap the selected text (or insert a placeholder at the cursor) inside the
  * roleplay composer for quick *action*, "dialogue", or ((OOC)) formatting.
@@ -165,8 +255,13 @@ export function wrapComposerSelection(
   const after = value.slice(end);
   const needsLeadingSpace = before.length > 0 && !/[\s(\[{*"]$/.test(before);
   const leading = needsLeadingSpace ? " " : "";
-  const inserted = `${leading}${prefix}${inner}${suffix}`;
-  const combined = `${before}${inserted}${after}`;
+  const needsTrailingSpace = after.length === 0 || !/^[\s.,!?;:)\]}"*']/.test(after);
+  let trailing = needsTrailingSpace ? " " : "";
+  let combined = `${before}${leading}${prefix}${inner}${suffix}${trailing}${after}`;
+  if (combined.length > maxLength && trailing) {
+    trailing = "";
+    combined = `${before}${leading}${prefix}${inner}${suffix}${after}`;
+  }
   if (combined.length > maxLength) {
     return { value, cursorStart: start, cursorEnd: end };
   }

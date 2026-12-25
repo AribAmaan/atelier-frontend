@@ -30,7 +30,9 @@ import {
   isDefaultStoryTitle,
   mergeLatestMessagesPage,
   messagePinExcerpt,
+  parseProseLine,
   prependOlderMessagesPage,
+  usesNovelNarrationFormat,
   variantCountOf,
   wrapComposerSelection,
   type ChatConversation,
@@ -210,45 +212,40 @@ function formatTime(iso?: string) {
   return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
 }
 
-function renderMessageContent(text: string): ReactNode {
+function renderMessageContent(text: string, isAssistant = false): ReactNode {
+  const novelNarration = isAssistant && usesNovelNarrationFormat(text);
   const lines = text.split("\n");
   return lines.map((line, li) => (
     <span key={li}>
-      {renderInline(line)}
+      {renderInline(line, novelNarration)}
       {li < lines.length - 1 && <br />}
     </span>
   ));
 }
 
-function renderInline(line: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  // Highlight `code`, **bold**, *narration/actions*, ((OOC notes)), and "quoted dialogue".
-  const pattern = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\n]+\*)|(\(\([^)]+\)\))|("[^"\n]+")/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-  while ((match = pattern.exec(line))) {
-    if (match.index > lastIndex) nodes.push(line.slice(lastIndex, match.index));
-    const token = match[0];
-    if (token.startsWith("`")) {
-      nodes.push(
-        <code key={key++} className="bg-plum-deep/60 rounded px-1 py-0.5 text-[0.9em] font-mono">
-          {token.slice(1, -1)}
+function renderInline(line: string, novelNarration = false): ReactNode[] {
+  return parseProseLine(line, novelNarration).map((seg, idx) => {
+    if (seg.kind === "code") {
+      return (
+        <code key={idx} className="bg-plum-deep/60 rounded px-1 py-0.5 text-[0.9em] font-mono">
+          {seg.text}
         </code>
       );
-    } else if (token.startsWith("**")) {
-      nodes.push(<strong key={key++} className="font-semibold text-parchment">{token.slice(2, -2)}</strong>);
-    } else if (token.startsWith("*")) {
-      nodes.push(<em key={key++} className="rp-prose-action">{token.slice(1, -1)}</em>);
-    } else if (token.startsWith("((")) {
-      nodes.push(<span key={key++} className="rp-prose-ooc">{token}</span>);
-    } else {
-      nodes.push(<span key={key++} className="rp-prose-dialogue">{token}</span>);
     }
-    lastIndex = pattern.lastIndex;
-  }
-  if (lastIndex < line.length) nodes.push(line.slice(lastIndex));
-  return nodes;
+    if (seg.kind === "bold") {
+      return <strong key={idx} className="font-semibold text-parchment">{seg.text}</strong>;
+    }
+    if (seg.kind === "action") {
+      return <em key={idx} className="rp-prose-action">{seg.text}</em>;
+    }
+    if (seg.kind === "ooc") {
+      return <span key={idx} className="rp-prose-ooc">{seg.text}</span>;
+    }
+    if (seg.kind === "dialogue") {
+      return <span key={idx} className="rp-prose-dialogue">{seg.text}</span>;
+    }
+    return seg.text;
+  });
 }
 
 function shouldAutoTitleFor(conv: ChatConversation | null | undefined, priorMessages: Message[], text: string): boolean {
@@ -1912,12 +1909,13 @@ export default function ChatPage() {
                 <div
                   className="relative w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full overflow-hidden cursor-pointer ring-1 ring-white/10"
                   style={{ backgroundColor: `${character.accentColor}30` }}
+                  title={`View ${character.name}'s portrait`}
                   onClick={() => setExpandedAvatar(character.avatarUrl ?? null)}
                 >
                   {character.avatarUrl ? (
-                    <img src={resolveMediaUrl(character.avatarUrl)} alt={character.name} className="w-full h-full object-cover" />
+                    <img src={resolveMediaUrl(character.avatarUrl)} alt="" className="w-full h-full object-cover" />
                   ) : (
-                    <span className="absolute inset-0 flex items-center justify-center text-lg">{character.avatarEmoji}</span>
+                    <span className="absolute inset-0 flex items-center justify-center text-lg" aria-hidden="true">{character.avatarEmoji}</span>
                   )}
                 </div>
                 <div className="min-w-0">
@@ -2197,7 +2195,7 @@ export default function ChatPage() {
             {messages.length === 0 && !storyLoading && (
               <>
                 <div className="max-w-[85%] sm:max-w-lg chat-bubble-assistant rounded-2xl rounded-tl-sm px-4 py-3 message-slide-in">
-                  {renderMessageContent(character.greeting)}
+                  {renderMessageContent(character.greeting, true)}
                 </div>
                 <div className="rp-opening">
                   <p>Every good story starts with a choice.</p>
@@ -2253,12 +2251,13 @@ export default function ChatPage() {
                     <div
                       className="relative w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full overflow-hidden cursor-pointer ring-1 ring-white/10"
                       style={{ backgroundColor: `${character.accentColor}30` }}
+                      title={`View ${character.name}'s portrait`}
                       onClick={() => setExpandedAvatar(character.avatarUrl ?? null)}
                     >
                       {character.avatarUrl ? (
-                        <img src={resolveMediaUrl(character.avatarUrl)} alt={character.name} className="w-full h-full object-cover" />
+                        <img src={resolveMediaUrl(character.avatarUrl)} alt="" className="w-full h-full object-cover" />
                       ) : (
-                        <span className="absolute inset-0 flex items-center justify-center text-lg">{character.avatarEmoji}</span>
+                        <span className="absolute inset-0 flex items-center justify-center text-lg" aria-hidden="true">{character.avatarEmoji}</span>
                       )}
                     </div>
                   ) : (
@@ -2356,7 +2355,7 @@ export default function ChatPage() {
                           </div>
                         ) : (
                           <>
-                            {renderMessageContent(guest ? guest.text : m.content)}
+                            {renderMessageContent(guest ? guest.text : m.content, m.role === "assistant")}
                             {isActivelyStreaming && <span className="rp-stream-caret" aria-hidden="true" />}
                           </>
                         )}
