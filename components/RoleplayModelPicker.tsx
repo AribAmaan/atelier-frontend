@@ -29,123 +29,62 @@ type Props = {
   steering: boolean;
 };
 
-function SlidersIcon({ className }: { className?: string }) {
-  return (
-    <svg className={className} width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden>
-      <path
-        d="M4 7h10M18 7h2M4 12h2M8 12h12M4 17h8M16 17h4"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-      />
-      <circle cx="16" cy="7" r="2" fill="currentColor" />
-      <circle cx="6" cy="12" r="2" fill="currentColor" />
-      <circle cx="14" cy="17" r="2" fill="currentColor" />
-    </svg>
-  );
-}
+const ENGINE_SPECS: Record<Exclude<RoleplayEngineId, "custom">, { length: string; memory: string }> = {
+  strawberry: { length: "~50–70 words", memory: "18 recent msgs" },
+  choco_hazelnut: { length: "~105–130 words", memory: "31 recent msgs + deep recall" },
+};
 
 function EngineCard({
   engine,
   selected,
-  fineTuneOpen,
   onSelect,
-  onToggleFineTune,
-  prefs,
-  onPatch,
 }: {
   engine: RoleplayEngine;
   selected: boolean;
-  fineTuneOpen: boolean;
   onSelect: () => void;
-  onToggleFineTune: () => void;
-  prefs: RoleplayPreferences;
-  onPatch: (patch: Partial<RoleplayPreferences>, engineId: RoleplayEngineId) => void;
 }) {
+  const specs = ENGINE_SPECS[engine.id];
   return (
-    <div className="space-y-2">
-      <div
-        className={`engine-card flex items-center gap-3 w-full text-left rounded-2xl border px-3 py-2.5 transition-all duration-200 ${
-          selected
-            ? "engine-card-selected border-gold/30 bg-plum-deep/80 shadow-lg shadow-gold/5"
-            : "border-parchment/12 bg-plum/50 hover:border-parchment/25 hover:bg-plum/70"
-        }`}
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      className={`engine-card flex items-start gap-3 w-full text-left rounded-2xl border px-3.5 py-3 transition-all duration-200 focus-ring ${
+        selected
+          ? "engine-card-selected border-gold/40 bg-plum-deep/85 shadow-lg shadow-gold/10"
+          : "border-parchment/12 bg-plum/45 hover:border-parchment/25 hover:bg-plum/70"
+      }`}
+    >
+      <span
+        className="engine-avatar shrink-0 w-11 h-11 rounded-full flex items-center justify-center text-xl mt-0.5"
+        style={{ background: "linear-gradient(145deg, rgba(201,162,39,0.16), rgba(181,101,122,0.22))" }}
       >
-        <button type="button" onClick={onSelect} className="flex flex-1 items-center gap-3 min-w-0 focus-ring rounded-xl">
-          <span
-            className="engine-avatar shrink-0 w-11 h-11 rounded-full flex items-center justify-center text-xl"
-            style={{ background: "linear-gradient(145deg, rgba(201,162,39,0.15), rgba(181,101,122,0.2))" }}
-          >
-            {engine.emoji}
+        {engine.emoji}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2 flex-wrap">
+          <span className="font-medium text-parchment">{engine.name}</span>
+          <span className="engine-badge inline-flex items-center gap-0.5 text-[10px] font-medium px-2 py-0.5 rounded-full bg-violet-500/25 text-violet-100">
+            {engine.outcomeLabel}
           </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-2 flex-wrap">
-              <span className="font-medium text-parchment truncate">{engine.name}</span>
-              <span className="engine-badge inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-violet-500/25 text-violet-100">
-                {engine.outcomeLabel}
-              </span>
-              {engine.tag && (
-                <span className="text-[10px] uppercase tracking-wide text-gold/70 font-medium">{engine.tag}</span>
-              )}
-            </span>
-            <span className="block text-xs text-parchment/55 truncate mt-0.5">{engine.description}</span>
+          {engine.tag && (
+            <span className="text-[10px] uppercase tracking-wide text-gold/80 font-medium">{engine.tag}</span>
+          )}
+          {selected && (
+            <span className="ml-auto text-[10px] font-semibold text-gold uppercase tracking-wider">Active</span>
+          )}
+        </span>
+        <span className="block text-xs text-parchment/60 leading-relaxed mt-1">{engine.description}</span>
+        <span className="flex flex-wrap gap-1.5 mt-2">
+          <span className="text-[10px] px-2 py-0.5 rounded-full border border-parchment/15 text-parchment/65 bg-white/[0.03]">
+            {specs.length}
           </span>
-        </button>
-        <button
-          type="button"
-          onClick={onToggleFineTune}
-          className={`shrink-0 p-2 rounded-lg focus-ring transition-all ${
-            fineTuneOpen ? "text-gold bg-gold/10 rotate-180" : "text-parchment/40 hover:text-parchment/70 hover:bg-white/5"
-          }`}
-          title="Fine-tune heat and style"
-          aria-label={`Fine-tune ${engine.name}`}
-        >
-          <SlidersIcon />
-        </button>
-      </div>
-      {selected && fineTuneOpen && (
-        <div className="ml-14 mr-1 space-y-3 pb-1 animate-fade-in">
-          <div>
-            <p className="text-[11px] text-parchment/45 mb-1.5 font-medium uppercase tracking-wider">Heat</p>
-            <div className="flex flex-wrap gap-1.5">
-              {(Object.keys(SPICE_LEVEL_LABELS) as SpiceLevel[]).map((level) => (
-                <button
-                  key={level}
-                  type="button"
-                  onClick={() => onPatch({ spiceLevel: level }, engine.id)}
-                  className={`text-xs rounded-full px-2.5 py-1 border focus-ring transition-all ${
-                    prefs.spiceLevel === level
-                      ? "bg-rose/25 border-rose/60 text-parchment shadow-md shadow-rose/10"
-                      : "border-parchment/15 text-parchment/60 hover:border-rose/35 hover:bg-rose/5"
-                  }`}
-                >
-                  {SPICE_LEVEL_LABELS[level]}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div>
-            <p className="text-[11px] text-parchment/45 mb-1.5 font-medium uppercase tracking-wider">Writing style</p>
-            <div className="flex flex-wrap gap-1.5">
-              {(Object.keys(ROLEPLAY_STYLE_LABELS) as RoleplayStyle[]).map((style) => (
-                <button
-                  key={style}
-                  type="button"
-                  onClick={() => onPatch({ roleplayStyle: style }, engine.id)}
-                  className={`text-xs rounded-full px-2.5 py-1 border focus-ring transition-all ${
-                    prefs.roleplayStyle === style
-                      ? "bg-gold/15 border-gold/50 text-parchment shadow-md shadow-gold/10"
-                      : "border-parchment/15 text-parchment/60 hover:border-gold/35 hover:bg-gold/5"
-                  }`}
-                >
-                  {ROLEPLAY_STYLE_LABELS[style]}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
+          <span className="text-[10px] px-2 py-0.5 rounded-full border border-parchment/15 text-parchment/65 bg-white/[0.03]">
+            {specs.memory}
+          </span>
+        </span>
+      </span>
+    </button>
   );
 }
 
@@ -159,11 +98,11 @@ export default function RoleplayModelPicker({
   onSteerScene,
   steering,
 }: Props) {
-  const [fineTuneEngineId, setFineTuneEngineId] = useState<RoleplayEngineId | null>(null);
+  const [customExpanded, setCustomExpanded] = useState(engineId === "custom");
 
   useEffect(() => {
-    if (!open) setFineTuneEngineId(null);
-  }, [open]);
+    if (open) setCustomExpanded(engineId === "custom");
+  }, [open, engineId]);
 
   useEffect(() => {
     if (!open) return;
@@ -182,13 +121,20 @@ export default function RoleplayModelPicker({
   function selectEngine(engine: RoleplayEngine) {
     const next = applyEngine(engine, prefs);
     onApply(next, engine.id);
-    setFineTuneEngineId(engine.id);
+    setCustomExpanded(false);
   }
 
-  function patchPrefs(patch: Partial<RoleplayPreferences>, engineId: RoleplayEngineId) {
-    const next = { ...prefs, ...patch };
-    onApply(next, engineId);
+  function applyCustomPatch(patch: Partial<RoleplayPreferences>) {
+    const next: RoleplayPreferences = {
+      ...prefs,
+      explicitMode: true,
+      ...patch,
+      engineId: "custom",
+    };
+    onApply(next, "custom");
+    setCustomExpanded(true);
   }
+
   return (
     <div className="rp-engine-overlay fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal aria-labelledby="engine-picker-title">
       <button
@@ -202,16 +148,16 @@ export default function RoleplayModelPicker({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 id="engine-picker-title" className="font-display text-lg">
-                Choose your experience
+                Choose your engine
               </h2>
-              <p className="text-xs text-parchment/50 mt-1">
+              <p className="text-xs text-parchment/55 mt-1">
                 Active: {activeEngineLabel(prefs, engineId)}
               </p>
             </div>
             <button
               type="button"
               onClick={onClose}
-              className="text-parchment/50 hover:text-gold text-sm px-2 py-1 rounded focus-ring"
+              className="text-parchment/60 hover:text-gold text-sm px-2.5 py-1.5 rounded-lg focus-ring"
             >
               Done
             </button>
@@ -220,34 +166,23 @@ export default function RoleplayModelPicker({
             <span className="text-base leading-none">💎</span>
             <div>
               <p className="font-medium text-parchment mb-0.5">Both engines are free during early access</p>
-              <p className="text-parchment/60">Strawberry gives focused replies; Choco Hazelnut gives fuller, deeper scenes. Each keeps its own length however long your message is.</p>
+              <p className="text-parchment/60 leading-relaxed">
+                Strawberry keeps replies crisp and natural; Choco Hazelnut remembers further back and builds richer scenes.
+              </p>
             </div>
           </div>
         </header>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-6">
-          {engineId === "custom" && (
-            <p className="text-xs text-parchment/50 px-1">
-              Custom mix active — pick Strawberry or Choco Hazelnut to switch back to an engine.
-            </p>
-          )}
-
           <section>
             <h3 className="text-xs font-medium text-parchment/45 uppercase tracking-wider mb-3">Free</h3>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {freeEngines.map((engine) => (
                 <EngineCard
                   key={engine.id}
                   engine={engine}
                   selected={engineId === engine.id}
-                  fineTuneOpen={fineTuneEngineId === engine.id}
                   onSelect={() => selectEngine(engine)}
-                  onToggleFineTune={() => {
-                    if (engineId !== engine.id) selectEngine(engine);
-                    setFineTuneEngineId((id) => (id === engine.id ? null : engine.id));
-                  }}
-                  prefs={prefs}
-                  onPatch={patchPrefs}
                 />
               ))}
             </div>
@@ -256,30 +191,90 @@ export default function RoleplayModelPicker({
           <section>
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-xs font-medium text-parchment/45 uppercase tracking-wider">Premium</h3>
-              <span className="text-[10px] text-rose/80 border border-rose/30 rounded-full px-2 py-0.5">Explicit</span>
+              <span className="text-[10px] text-rose/85 border border-rose/30 rounded-full px-2 py-0.5">Deep memory</span>
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {premiumEngines.map((engine) => (
                 <EngineCard
                   key={engine.id}
                   engine={engine}
                   selected={engineId === engine.id}
-                  fineTuneOpen={fineTuneEngineId === engine.id}
                   onSelect={() => selectEngine(engine)}
-                  onToggleFineTune={() => {
-                    if (engineId !== engine.id) selectEngine(engine);
-                    setFineTuneEngineId((id) => (id === engine.id ? null : engine.id));
-                  }}
-                  prefs={prefs}
-                  onPatch={patchPrefs}
                 />
               ))}
             </div>
           </section>
 
+          <section>
+            <button
+              type="button"
+              onClick={() => setCustomExpanded((v) => !v)}
+              aria-expanded={customExpanded}
+              className={`w-full flex items-center justify-between rounded-2xl border px-3.5 py-2.5 text-left transition-all focus-ring ${
+                engineId === "custom"
+                  ? "border-gold/40 bg-plum-deep/85 text-parchment"
+                  : "border-parchment/12 bg-plum/35 text-parchment/75 hover:border-parchment/25"
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="text-base">✦</span>
+                <span>
+                  <span className="block text-sm font-medium">Custom heat &amp; style</span>
+                  <span className="block text-[11px] text-parchment/50">
+                    Override preset engines with manual tone controls
+                  </span>
+                </span>
+              </span>
+              <span className="text-xs text-parchment/50">{customExpanded ? "Hide" : "Tune"}</span>
+            </button>
+
+            {customExpanded && (
+              <div className="mt-2.5 rounded-2xl border border-parchment/12 bg-plum/30 p-3.5 space-y-3 animate-fade-in">
+                <div>
+                  <p className="text-[11px] text-parchment/50 mb-1.5 font-medium uppercase tracking-wider">Heat</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(Object.keys(SPICE_LEVEL_LABELS) as SpiceLevel[]).map((level) => (
+                      <button
+                        key={level}
+                        type="button"
+                        onClick={() => applyCustomPatch({ spiceLevel: level })}
+                        className={`text-xs rounded-full px-2.5 py-1 border focus-ring transition-all ${
+                          engineId === "custom" && prefs.spiceLevel === level
+                            ? "bg-rose/25 border-rose/60 text-parchment shadow-md shadow-rose/10"
+                            : "border-parchment/15 text-parchment/60 hover:border-rose/35 hover:bg-rose/5"
+                        }`}
+                      >
+                        {SPICE_LEVEL_LABELS[level]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <p className="text-[11px] text-parchment/50 mb-1.5 font-medium uppercase tracking-wider">Writing style</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(Object.keys(ROLEPLAY_STYLE_LABELS) as RoleplayStyle[]).map((style) => (
+                      <button
+                        key={style}
+                        type="button"
+                        onClick={() => applyCustomPatch({ roleplayStyle: style })}
+                        className={`text-xs rounded-full px-2.5 py-1 border focus-ring transition-all ${
+                          engineId === "custom" && prefs.roleplayStyle === style
+                            ? "bg-gold/15 border-gold/50 text-parchment shadow-md shadow-gold/10"
+                            : "border-parchment/15 text-parchment/60 hover:border-gold/35 hover:bg-gold/5"
+                        }`}
+                      >
+                        {ROLEPLAY_STYLE_LABELS[style]}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </section>
+
           {canSteerScene && (
             <section className="pb-4">
-              <h3 className="text-xs font-medium text-parchment/45 uppercase tracking-wider mb-2">Steer scene</h3>
+              <h3 className="text-xs font-medium text-parchment/45 uppercase tracking-wider mb-2">Steer next reply</h3>
               <div className="flex flex-wrap gap-2">
                 {SCENE_STEERS.map(({ label, directive }) => (
                   <button

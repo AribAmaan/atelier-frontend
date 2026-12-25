@@ -101,10 +101,11 @@ export function prefsMatchEngine(prefs: RoleplayPreferences, engine: RoleplayEng
 
 export function resolveEngineId(prefs: RoleplayPreferences, storedId?: RoleplayEngineId | string): RoleplayEngineId {
   // Stored engineId is the source of truth for the engine. Retired ids
-  // (vanilla, chocolate, hazelnut) migrate to their replacements; prefs without a usable one
-  // default to strawberry (the free baseline).
-  const eng = engineById(storedId ?? "");
-  if (eng) return eng.id;
+  // (vanilla, chocolate, hazelnut) migrate to their replacements; explicit
+  // "custom" is preserved for manual heat/style tuning; anything unknown
+  // defaults to strawberry (the free baseline).
+  const normalized = normalizeEngineId(storedId);
+  if (normalized) return normalized;
   void prefs;
   return "strawberry";
 }

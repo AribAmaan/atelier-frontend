@@ -92,32 +92,37 @@ export default function EditCharacterPage() {
     setError("");
     setSaving(true);
     setSaved(false);
-    const res = await apiFetch(`/api/characters/${id}`, {
-      method: "PUT",
-      body: JSON.stringify({
-        name,
-        tagline,
-        personality,
-        backstory,
-        greeting,
-        avatarEmoji,
-        isExplicit,
-        isPublic,
-        roleplayNotes: isExplicit ? roleplayNotes : "",
-        avatarPrompt,
-        scenePromptTemplate,
-        examples,
-        tags,
-      }),
-    });
-    setSaving(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setError(data.error || "Couldn't save changes.");
-      return;
+    try {
+      const res = await apiFetch(`/api/characters/${id}`, {
+        method: "PUT",
+        body: JSON.stringify({
+          name,
+          tagline,
+          personality,
+          backstory,
+          greeting,
+          avatarEmoji,
+          isExplicit,
+          isPublic,
+          roleplayNotes: isExplicit ? roleplayNotes : "",
+          avatarPrompt,
+          scenePromptTemplate,
+          examples,
+          tags,
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Couldn't save changes.");
+        return;
+      }
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2500);
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
+    } finally {
+      setSaving(false);
     }
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2500);
   }
 
   async function onUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -125,17 +130,23 @@ export default function EditCharacterPage() {
     if (!file) return;
     setError("");
     setUploading(true);
-    const form = new FormData();
-    form.append("avatar", file);
-    const res = await apiFetch(`/api/characters/${id}/avatar`, { method: "POST", body: form });
-    setUploading(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setError(data.error || "Upload failed.");
-      return;
+    try {
+      const form = new FormData();
+      form.append("avatar", file);
+      const res = await apiFetch(`/api/characters/${id}/avatar`, { method: "POST", body: form });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Upload failed.");
+        return;
+      }
+      const data = await res.json();
+      setAvatarUrl(data.character.avatarUrl);
+    } catch {
+      setError("Couldn't reach the server to upload.");
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = "";
     }
-    const data = await res.json();
-    setAvatarUrl(data.character.avatarUrl);
   }
 
   async function onBgUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -143,34 +154,45 @@ export default function EditCharacterPage() {
     if (!file) return;
     setError("");
     setBgUploading(true);
-    const form = new FormData();
-    form.append("background", file);
-    const res = await apiFetch(`/api/characters/${id}/background`, { method: "POST", body: form });
-    setBgUploading(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setError(data.error || "Upload failed.");
-      return;
+    try {
+      const form = new FormData();
+      form.append("background", file);
+      const res = await apiFetch(`/api/characters/${id}/background`, { method: "POST", body: form });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Upload failed.");
+        return;
+      }
+      const data = await res.json();
+      setBgUrl(data.character.backgroundUrl);
+    } catch {
+      setError("Couldn't reach the server to upload.");
+    } finally {
+      setBgUploading(false);
+      if (bgFileInputRef.current) bgFileInputRef.current.value = "";
     }
-    const data = await res.json();
-    setBgUrl(data.character.backgroundUrl);
   }
 
   async function onGenerate() {
     setError("");
     setGenerating(true);
-    const res = await apiFetch(`/api/characters/${id}/avatar/generate`, {
-      method: "POST",
-      body: JSON.stringify({ prompt: imagePrompt.trim() || undefined }),
-    });
-    setGenerating(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setError(data.error || "Generation failed.");
-      return;
+    try {
+      const res = await apiFetch(`/api/characters/${id}/avatar/generate`, {
+        method: "POST",
+        body: JSON.stringify({ prompt: imagePrompt.trim() || undefined }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Generation failed.");
+        return;
+      }
+      const data = await res.json();
+      setAvatarUrl(data.character.avatarUrl);
+    } catch {
+      setError("Couldn't reach the server to generate.");
+    } finally {
+      setGenerating(false);
     }
-    const data = await res.json();
-    setAvatarUrl(data.character.avatarUrl);
   }
 
   if (notFound) {
@@ -342,17 +364,22 @@ export default function EditCharacterPage() {
                     onClick={async () => {
                       setError("");
                       setBgGenerating(true);
-                      const res = await apiFetch(`/api/characters/${id}/background/generate`, {
-                        method: "POST",
-                        body: JSON.stringify({ prompt: bgPrompt.trim() || undefined }),
-                      });
-                      setBgGenerating(false);
-                      if (!res.ok) {
-                        const data = await res.json().catch(() => ({}));
-                        setError(data.error || "Generation failed.");
-                        return;
+                      try {
+                        const res = await apiFetch(`/api/characters/${id}/background/generate`, {
+                          method: "POST",
+                          body: JSON.stringify({ prompt: bgPrompt.trim() || undefined }),
+                        });
+                        if (!res.ok) {
+                          const data = await res.json().catch(() => ({}));
+                          setError(data.error || "Generation failed.");
+                          return;
+                        }
+                        setBgUrl((await res.json()).character.backgroundUrl);
+                      } catch {
+                        setError("Couldn't reach the server to generate a background.");
+                      } finally {
+                        setBgGenerating(false);
                       }
-                      setBgUrl((await res.json()).character.backgroundUrl);
                     }}
                     disabled={bgGenerating}
                     className="text-sm border border-parchment/30 px-4 py-1.5 rounded-full hover:border-gold focus-ring disabled:opacity-50"
@@ -364,13 +391,17 @@ export default function EditCharacterPage() {
                       type="button"
                       onClick={async () => {
                         setError("");
-                        const res = await apiFetch(`/api/characters/${id}/background`, { method: "DELETE" });
-                        if (!res.ok) {
-                          const data = await res.json().catch(() => ({}));
-                          setError(data.error || "Delete failed.");
-                          return;
+                        try {
+                          const res = await apiFetch(`/api/characters/${id}/background`, { method: "DELETE" });
+                          if (!res.ok) {
+                            const data = await res.json().catch(() => ({}));
+                            setError(data.error || "Delete failed.");
+                            return;
+                          }
+                          setBgUrl(null);
+                        } catch {
+                          setError("Couldn't reach the server to remove the background.");
                         }
-                        setBgUrl(null);
                       }}
                       className="text-sm text-rose/80 hover:text-rose focus-ring"
                     >

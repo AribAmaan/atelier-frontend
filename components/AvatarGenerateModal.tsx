@@ -60,38 +60,47 @@ export default function AvatarGenerateModal({
     if (!file) return;
     setError("");
     setUploading(true);
-    const form = new FormData();
-    form.append("avatar", file);
-    const res = await apiFetch(`/api/characters/${characterId}/avatar`, { method: "POST", body: form });
-    setUploading(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setError(data.error || "Upload failed.");
+    try {
+      const form = new FormData();
+      form.append("avatar", file);
+      const res = await apiFetch(`/api/characters/${characterId}/avatar`, { method: "POST", body: form });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Upload failed.");
+        return;
+      }
+      const data = await res.json();
+      setPreview(data.character.avatarUrl);
+      onUpdated(data.character.avatarUrl);
+    } catch {
+      setError("Couldn't reach the server to upload.");
+    } finally {
+      setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      return;
     }
-    const data = await res.json();
-    setPreview(data.character.avatarUrl);
-    onUpdated(data.character.avatarUrl);
-    if (fileInputRef.current) fileInputRef.current.value = "";
   }
 
   async function onGenerate() {
     setError("");
     setGenerating(true);
-    const res = await apiFetch(`/api/characters/${characterId}/avatar/generate`, {
-      method: "POST",
-      body: JSON.stringify({ prompt: prompt.trim() || undefined }),
-    });
-    setGenerating(false);
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
-      setError(data.error || "Generation failed. Try again in a moment.");
-      return;
+    try {
+      const res = await apiFetch(`/api/characters/${characterId}/avatar/generate`, {
+        method: "POST",
+        body: JSON.stringify({ prompt: prompt.trim() || undefined }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Generation failed. Try again in a moment.");
+        return;
+      }
+      const data = await res.json();
+      setPreview(data.character.avatarUrl);
+      onUpdated(data.character.avatarUrl);
+    } catch {
+      setError("Couldn't reach the server to generate.");
+    } finally {
+      setGenerating(false);
     }
-    const data = await res.json();
-    setPreview(data.character.avatarUrl);
-    onUpdated(data.character.avatarUrl);
   }
 
   const busy = uploading || generating;

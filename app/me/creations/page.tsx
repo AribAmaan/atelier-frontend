@@ -25,12 +25,17 @@ function slugifyAvatar(name: string): string {
 
 export default function MyCreationsPage() {
   const [characters, setCharacters] = useState<Character[] | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [tab, setTab] = useState<"creations" | "collect" | "gallery">("creations");
 
   useEffect(() => {
     apiFetch("/api/characters")
-      .then((r) => (r.ok ? r.json() : { characters: [] }))
-      .then((d) => setCharacters(d.characters ?? []));
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Couldn't load creations."))))
+      .then((d) => setCharacters(d.characters ?? []))
+      .catch(() => {
+        setCharacters([]);
+        setLoadError("Couldn't reach the server to load your creations.");
+      });
   }, []);
 
   return (
@@ -62,6 +67,11 @@ export default function MyCreationsPage() {
 
           {tab === "creations" && (
             <>
+              {loadError && (
+                <div className="mb-4 p-3 rounded-xl bg-rose/10 border border-rose/20 text-xs text-rose/90">
+                  {loadError}
+                </div>
+              )}
               {characters === null && (
                 <div className="space-y-3">
                   {[1, 2, 3].map((i) => (

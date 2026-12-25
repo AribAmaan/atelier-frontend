@@ -1,152 +1,824 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { apiFetch } from "@/lib/api";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import {
+  MAX_MEMORY_PIN_LENGTH,
+  MAX_MEMORY_PINS,
+  MEMORY_PIN_CATEGORIES,
+  memoryCategoryLabel,
+  type MemoryPin,
+} from "@/lib/chatModel";
 
 type MemoryPanelProps = {
   open: boolean;
   characterId: string;
   characterName: string;
+  /** Active story thread. Null falls back to legacy/global memory. */
+  conversationId: string | null;
+  conversationTitle?: string;
   onClose: () => void;
+  /** Fired after any summary/pin write succeeds so the chat view can refresh. */
+  onChanged?: () => void;
 };
 
-/** Surfaces the character's running memory summary — normally an invisible
- * backend detail — as something the user can read, correct, or erase, so
- * "the AI remembers things about you" becomes a feature you can trust
- * instead of a black box. */
-export default function MemoryPanel({ open, characterId, characterName, onClose }: MemoryPanelProps) {
+type PinScope = "story" | "global";
+
+function categoryValue(raw: string | undefined | null): string {
+  const clean = (raw ?? "").trim().toLowerCase();
+  return clean || "fact";
+}
+
+function optionsWith(extras: Array<string | undefined | null>): string[] {
+  const seen = new Set<string>(MEMORY_PIN_CATEGORIES);
+  for (const extra of extras) {
+    const value = categoryValue(extra);
+    if (value) seen.add(value);
+  }
+  return Array.from(seen);
+}
+
+/**
+ * Per-story memory manager. Surfaces the running summary and user-curated
+ * pinned facts (with category, search, scope, and inline editing) so
+ * "what the AI remembers" is a feature people can read, correct, and trust.
+ */
+export default function MemoryPanel({
+  open,
+  characterId,
+  characterName,
+  conversationId,
+  conversationTitle,
+  onClose,
+  onChanged,
+}: MemoryPanelProps) {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [notice, setNotice] = useState("");
+
   const [summary, setSummary] = useState("");
-  const [totalMessages, setTotalMessages] = useState(0);
+  const [savedSummary, setSavedSummary] = useState("");
   const [summarizedThrough, setSummarizedThrough] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
+  const [totalMessages, setTotalMessages] = useState(0);
+  const [pins, setPins] = useState<MemoryPin[]>([]);
+
+  const [savingSummary, setSavingSummary] = useState(false);
+  const [forgetting, setForgetting] = useState(false);
   const [confirmForgetOpen, setConfirmForgetOpen] = useState(false);
+
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+
+  const [newPinContent, setNewPinContent] = useState("");
+  const [newPinCategory, setNewPinCategory] = useState("fact");
+  const [newPinScope, setNewPinScope] = useState<PinScope>(conversationId ? "story" : "global");
+  const [addingPin, setAddingPin] = useState(false);
+  const [pinError, setPinError] = useState("");
+
+  const [editingPinId, setEditingPinId] = useState<string | null>(null);
+  const [editPinContent, setEditPinContent] = useState("");
+  const [editPinCategory, setEditPinCategory] = useState("fact");
+  const [editPinScope, setEditPinScope] = useState<PinScope>("global");
+  const [savingPinId, setSavingPinId] = useState<string | null>(null);
+  const [deletingPinId, setDeletingPinId] = useState<string | null>(null);
+
+  const loadSeqRef = useRef(0);
+  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scopeTitle = conversationTitle?.trim() || "this story";
+
+  const load = useCallback(
+    async (silent = false) => {
+      const seq = ++loadSeqRef.current;
+      if (!silent) setLoading(true);
+      setLoadError("");
+      if (!silent) {
+        setPinError("");
+        setEditingPinId(null);
+      }
+      try {
+        const qs = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : "";
+        const res = await apiFetch(`/api/chat/${characterId}/memory${qs}`);
+        const data = await res.json().catch(() => ({}));
+        if (seq !== loadSeqRef.current) return;
+        if (!res.ok) {
+          setLoadError(data.error || "Couldn't load memory.");
+          return;
+        }
+        const nextSummary = typeof data.memorySummary === "string" ? data.memorySummary : "";
+        setSummary(nextSummary);
+        setSavedSummary(nextSummary);
+        setSummarizedThrough(typeof data.summarizedThrough === "number" ? data.summarizedThrough : 0);
+        setTotalMessages(typeof data.totalMessages === "number" ? data.totalMessages : 0);
+        setPins(Array.isArray(data.pins) ? (data.pins as MemoryPin[]) : []);
+      } catch {
+        if (seq === loadSeqRef.current) setLoadError("Couldn't load memory.");
+      } finally {
+        if (!silent && seq === loadSeqRef.current) setLoading(false);
+      }
+    },
+    [characterId, conversationId]
+  );
+
+  useEffect(() => {
+    if (!open) {
+      loadSeqRef.current += 1;
+      return;
+    }
+    setSearch("");
+    setCategoryFilter("all");
+    setNewPinContent("");
+    setNewPinCategory("fact");
+    setNewPinScope(conversationId ? "story" : "global");
+    setAddingPin(false);
+    setPinError("");
+    setEditingPinId(null);
+    setEditPinContent("");
+    setEditPinCategory("fact");
+    setEditPinScope("global");
+    setSavingPinId(null);
+    setDeletingPinId(null);
+    setConfirmForgetOpen(false);
+    setNotice("");
+    void load(false);
+  }, [open, characterId, conversationId, load]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    };
+  }, []);
+
+  function flashNotice(text: string) {
+    setNotice(text);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setNotice(""), 3500);
+  }
+
+  function cancelEditPin() {
+    setEditingPinId(null);
+    setEditPinContent("");
+  }
 
   useEffect(() => {
     if (!open) return;
-    setLoading(true);
-    setError("");
-    apiFetch(`/api/chat/${characterId}/memory`)
-      .then(async (r) => (r.ok ? r.json() : Promise.reject(await r.json().catch(() => ({})))))
-      .then((data) => {
-        setSummary(data.memorySummary ?? "");
-        setSummarizedThrough(data.summarizedThrough ?? 0);
-        setTotalMessages(data.totalMessages ?? 0);
-      })
-      .catch(() => setError("Couldn't load memory."))
-      .finally(() => setLoading(false));
-  }, [open, characterId]);
+    function onKeyDown(e: globalThis.KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      if (confirmForgetOpen) return; // ConfirmDialog handles Escape while open.
+      if (editingPinId) {
+        cancelEditPin();
+        return;
+      }
+      onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, confirmForgetOpen, editingPinId, onClose]);
 
-  async function onSave() {
-    setSaving(true);
-    setError("");
+  const dirty = summary !== savedSummary;
+
+  const categoriesInUse = useMemo(() => {
+    const set = new Set<string>();
+    for (const pin of pins) set.add(categoryValue(pin.category));
+    return set;
+  }, [pins]);
+
+  const categoryFilters = useMemo(() => {
+    const present = Array.from(categoriesInUse);
+    const known = MEMORY_PIN_CATEGORIES.filter((c) => present.includes(c));
+    const extras = present.filter((c) => !(MEMORY_PIN_CATEGORIES as readonly string[]).includes(c)).sort();
+    return [...known, ...extras];
+  }, [categoriesInUse]);
+
+  useEffect(() => {
+    if (categoryFilter !== "all" && !categoriesInUse.has(categoryFilter)) {
+      setCategoryFilter("all");
+    }
+  }, [categoriesInUse, categoryFilter]);
+
+  const visiblePins = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return pins.filter((pin) => {
+      const cat = categoryValue(pin.category);
+      if (categoryFilter !== "all" && cat !== categoryFilter) return false;
+      if (!query) return true;
+      return pin.content.toLowerCase().includes(query) || cat.includes(query);
+    });
+  }, [pins, search, categoryFilter]);
+
+  const newPinOptions = useMemo(
+    () => optionsWith([newPinCategory, ...pins.map((p) => p.category)]),
+    [newPinCategory, pins]
+  );
+  const editPinOptions = useMemo(
+    () => optionsWith([editPinCategory, ...pins.map((p) => p.category)]),
+    [editPinCategory, pins]
+  );
+
+  const hasStoryPins = conversationId
+    ? pins.some((pin) => pin.conversationId === conversationId)
+    : pins.length > 0;
+  const canForget = Boolean(savedSummary) || hasStoryPins;
+
+  async function saveSummary() {
+    if (savingSummary || forgetting || loading) return;
+    setSavingSummary(true);
+    setLoadError("");
     try {
+      const body: Record<string, unknown> = { memorySummary: summary };
+      if (conversationId) body.conversationId = conversationId;
       const res = await apiFetch(`/api/chat/${characterId}/memory`, {
         method: "PUT",
-        body: JSON.stringify({ memorySummary: summary }),
+        body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "Couldn't save changes.");
+        setLoadError(data.error || "Couldn't save memory.");
         return;
       }
-      setSummary(data.memorySummary ?? summary);
-      onClose();
+      const next = typeof data.memorySummary === "string" ? data.memorySummary : summary;
+      setSummary(next);
+      setSavedSummary(next);
+      if (typeof data.summarizedThrough === "number") setSummarizedThrough(data.summarizedThrough);
+      flashNotice("Summary saved. It shapes the next reply.");
+      onChanged?.();
     } catch {
-      setError("Couldn't reach the server.");
+      setLoadError("Couldn't reach the server.");
     } finally {
-      setSaving(false);
+      setSavingSummary(false);
     }
   }
 
-  async function onForget() {
+  async function forgetMemory() {
     setConfirmForgetOpen(false);
-    setSaving(true);
-    setError("");
+    if (forgetting) return;
+    setForgetting(true);
+    setLoadError("");
     try {
+      const body: Record<string, unknown> = { forget: true };
+      if (conversationId) body.conversationId = conversationId;
       const res = await apiFetch(`/api/chat/${characterId}/memory`, {
         method: "PUT",
-        body: JSON.stringify({ forget: true }),
+        body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(data.error || "Couldn't forget memory.");
+        setLoadError(data.error || "Couldn't forget memory.");
         return;
       }
       setSummary("");
-      setSummarizedThrough(data.summarizedThrough ?? totalMessages);
+      setSavedSummary("");
+      if (typeof data.summarizedThrough === "number") setSummarizedThrough(data.summarizedThrough);
+      await load(true);
+      flashNotice(
+        conversationId
+          ? "Story summary and story pins cleared. Recent turns and “All stories” pins were kept."
+          : "Saved memory cleared. Recent turns stay in view."
+      );
+      onChanged?.();
     } catch {
-      setError("Couldn't reach the server.");
+      setLoadError("Couldn't reach the server.");
     } finally {
-      setSaving(false);
+      setForgetting(false);
     }
   }
 
+  async function addPin(e: FormEvent) {
+    e.preventDefault();
+    const content = newPinContent.trim();
+    if (!content) {
+      setPinError("Write something to remember first.");
+      return;
+    }
+    if (addingPin) return;
+    setAddingPin(true);
+    setPinError("");
+    try {
+      const body: Record<string, unknown> = { content, category: newPinCategory };
+      if (conversationId && newPinScope === "story") body.conversationId = conversationId;
+      const res = await apiFetch(`/api/chat/${characterId}/memory/pins`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.pin) {
+        setPinError(data.error || "Couldn't pin that memory.");
+        return;
+      }
+      setPins((prev) => [...prev.filter((p) => p.id !== data.pin.id), data.pin as MemoryPin]);
+      setNewPinContent("");
+      flashNotice(
+        conversationId && newPinScope === "story"
+          ? `Pinned to “${scopeTitle}”.`
+          : "Pinned for all stories."
+      );
+      onChanged?.();
+    } catch {
+      setPinError("Couldn't reach the server.");
+    } finally {
+      setAddingPin(false);
+    }
+  }
+
+  function startEditPin(pin: MemoryPin) {
+    if (savingPinId || deletingPinId) return;
+    setPinError("");
+    setEditingPinId(pin.id);
+    setEditPinContent(pin.content);
+    setEditPinCategory(categoryValue(pin.category));
+    setEditPinScope(conversationId && pin.conversationId === conversationId ? "story" : "global");
+  }
+
+  async function savePin(pin: MemoryPin) {
+    const content = editPinContent.trim();
+    if (!content) {
+      setPinError("Pin content can't be empty.");
+      return;
+    }
+    if (savingPinId) return;
+    const nextScopeStory = Boolean(conversationId) && editPinScope === "story";
+    setSavingPinId(pin.id);
+    setPinError("");
+    try {
+      const res = await apiFetch(`/api/chat/${characterId}/memory/pins/${pin.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          content,
+          category: editPinCategory,
+          conversationId: nextScopeStory ? conversationId : null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPinError(data.error || "Couldn't update that memory.");
+        return;
+      }
+      const updated: MemoryPin = data.pin ?? {
+        ...pin,
+        content,
+        category: editPinCategory,
+        conversationId: nextScopeStory ? conversationId : null,
+      };
+      setPins((prev) => prev.map((p) => (p.id === pin.id ? updated : p)));
+      cancelEditPin();
+      flashNotice("Pinned memory updated.");
+      onChanged?.();
+    } catch {
+      setPinError("Couldn't reach the server.");
+    } finally {
+      setSavingPinId(null);
+    }
+  }
+
+  async function deletePin(pin: MemoryPin) {
+    if (deletingPinId || savingPinId) return;
+    setDeletingPinId(pin.id);
+    setPinError("");
+    try {
+      const res = await apiFetch(`/api/chat/${characterId}/memory/pins/${pin.id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setPinError(data.error || "Couldn't remove that memory.");
+        return;
+      }
+      setPins((prev) => prev.filter((p) => p.id !== pin.id));
+      if (editingPinId === pin.id) cancelEditPin();
+      flashNotice("Pinned memory removed.");
+      onChanged?.();
+    } catch {
+      setPinError("Couldn't reach the server.");
+    } finally {
+      setDeletingPinId(null);
+    }
+  }
+
+  function onSummaryKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void saveSummary();
+    }
+  }
+
+  function onNewPinKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      e.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  function onEditPinKeyDown(e: KeyboardEvent<HTMLTextAreaElement>, pin: MemoryPin) {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      void savePin(pin);
+    }
+  }
+
+  const coveredCount = Math.min(summarizedThrough, totalMessages || summarizedThrough);
+  const liveCount = Math.max(0, totalMessages - coveredCount);
+  const pinLimitReached = pins.length >= MAX_MEMORY_PINS;
+
   if (!open) return null;
+  const busy = savingSummary || forgetting;
 
   return (
-    <div className="rp-modal-overlay fixed inset-0 z-40 flex items-center justify-center bg-ink/70 px-6" onClick={onClose}>
+    <div
+      className="rp-modal-overlay rp-memory-overlay fixed inset-0 z-40 flex items-center justify-center bg-ink/70 px-4 sm:px-6"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
       <div
-        onClick={(e) => e.stopPropagation()}
-        role="dialog" aria-modal="true" aria-label="Conversation memory"
-        className="rp-memory-panel glass-panel w-full max-w-lg rounded-2xl p-6 shadow-2xl max-h-[80vh] flex flex-col message-slide-in"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="memory-panel-title"
+        className="rp-memory-panel glass-panel w-full max-w-2xl rounded-2xl shadow-2xl flex flex-col min-h-0 message-slide-in"
       >
-        <div className="flex items-center justify-between mb-1">
-          <div className="min-w-0 flex items-center gap-2">
-            <span className="text-2xl">🧠</span>
-            <p className="font-display text-lg gradient-text">What {characterName} remembers</p>
+        <div className="rp-memory-head">
+          <div className="min-w-0">
+            <p className="rp-eyebrow">MEMORY &amp; PINS</p>
+            <h2 id="memory-panel-title" className="font-display text-xl gradient-text truncate">
+              What {characterName} remembers
+            </h2>
+            <p className="rp-memory-context">
+              {conversationId ? (
+                <>
+                  In <strong>{scopeTitle}</strong> · edits shape your next reply
+                </>
+              ) : (
+                <>Applies to your chats with {characterName}</>
+              )}
+            </p>
           </div>
-          <button onClick={onClose} className="text-parchment/50 hover:text-gold focus-ring rounded px-1 text-lg" aria-label="Close memory panel">
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={busy}
+            className="rp-icon-button shrink-0 min-w-[40px] min-h-[40px]"
+            aria-label="Close memory panel"
+          >
             ✕
           </button>
         </div>
-        <p className="text-xs text-parchment/40 mb-4">
-          {summarizedThrough > 0
-            ? `A running summary of your first ${summarizedThrough} of ${totalMessages} messages. Recent messages stay in context on their own and aren't included here.`
-            : "Nothing has been folded into long-term memory yet — recent messages are still in context on their own."}
-        </p>
 
-        {error && <p className="mb-3 text-sm text-rose bg-rose/10 border border-rose/30 rounded px-3 py-2">{error}</p>}
-
-        {loading ? (
-          <div className="space-y-2 flex-1">
-            <div className="skeleton-text w-full" />
-            <div className="skeleton-text w-5/6" />
-            <div className="skeleton-text w-2/3" />
-            <div className="skeleton-text w-4/5" />
+        {(loadError || notice) && (
+          <div className="rp-memory-alerts">
+            {loadError && (
+              <p role="alert" className="rp-memory-alert">
+                {loadError}
+              </p>
+            )}
+            {notice && (
+              <p role="status" className="rp-memory-notice">
+                ✓ {notice}
+              </p>
+            )}
           </div>
-        ) : (
-          <textarea
-            aria-label="Conversation memory text"
-            value={summary}
-            onChange={(e) => setSummary(e.target.value)}
-            rows={10}
-            maxLength={4000}
-            placeholder="Nothing remembered yet."
-            className="flex-1 min-h-[160px] w-full rounded-lg bg-plum/60 border border-parchment/20 px-3 py-2 text-sm resize-none focus-ring"
-          />
         )}
 
-        <div className="rp-memory-actions flex items-center justify-between mt-4">
+        <div className="rp-memory-body">
+          {loading ? (
+            <div className="space-y-3 py-2" aria-label="Loading memory">
+              <div className="skeleton-text w-full" />
+              <div className="skeleton-text w-5/6" />
+              <div className="skeleton-text w-2/3" />
+              <div className="skeleton-text w-4/5" />
+              <div className="skeleton-text w-1/2" />
+            </div>
+          ) : (
+            <>
+              <section className="rp-memory-section" aria-labelledby="memory-summary-label">
+                <div className="rp-memory-section-head">
+                  <div>
+                    <h3 id="memory-summary-label">Running summary</h3>
+                    <p className="rp-memory-hint">
+                      {summarizedThrough > 0
+                        ? `Covers your first ${coveredCount} of ${totalMessages} messages ${conversationId ? "in this story" : "here"}; the latest ${liveCount} stay live in full detail.`
+                        : "Older moments are folded in here automatically in the background without delaying replies. You can also write or correct notes yourself."}
+                    </p>
+                  </div>
+                  <span className="rp-memory-count" aria-hidden="true">
+                    {summary.length} / 4000
+                  </span>
+                </div>
+                {totalMessages > 0 && (
+                  <div className="rp-memory-meter" aria-label="Memory coverage">
+                    <span className="rp-memory-pill">
+                      <strong>{coveredCount}</strong> summarized
+                    </span>
+                    <span className="rp-memory-pill rp-memory-pill-live">
+                      <strong>{liveCount}</strong> live in context
+                    </span>
+                    <span className="rp-memory-pill">
+                      <strong>{pins.length}</strong> pinned
+                    </span>
+                  </div>
+                )}
+                <textarea
+                  aria-label="Conversation memory summary"
+                  value={summary}
+                  onChange={(e) => setSummary(e.target.value)}
+                  onKeyDown={onSummaryKeyDown}
+                  rows={5}
+                  maxLength={4000}
+                  placeholder={`Nothing summarized yet. Add anything ${characterName} should always remember…`}
+                  className="rp-memory-textarea"
+                  disabled={busy}
+                />
+                {dirty && (
+                  <p className="rp-memory-unsaved" role="status">
+                    Unsaved summary changes. Use “Save summary” below (Ctrl/⌘ + Enter).
+                  </p>
+                )}
+              </section>
+
+              <section className="rp-memory-section" aria-labelledby="memory-pins-label">
+                <div className="rp-memory-section-head">
+                  <div>
+                    <h3 id="memory-pins-label">Pinned memories</h3>
+                    <p className="rp-memory-hint">
+                      Pinned facts are always included in {characterName}&apos;s context — no matter how long the
+                      story gets.
+                    </p>
+                  </div>
+                  <span className="rp-memory-count">
+                    {pins.length} / {MAX_MEMORY_PINS} pinned
+                  </span>
+                </div>
+
+                <form onSubmit={addPin} className="rp-pin-form">
+                  <label className="sr-only" htmlFor="new-pin-content">
+                    New pinned memory
+                  </label>
+                  <textarea
+                    id="new-pin-content"
+                    value={newPinContent}
+                    onChange={(e) => setNewPinContent(e.target.value)}
+                    onKeyDown={onNewPinKeyDown}
+                    rows={2}
+                    maxLength={MAX_MEMORY_PIN_LENGTH}
+                    placeholder={
+                      pinLimitReached
+                        ? `Reached the ${MAX_MEMORY_PINS}-pin limit. Remove or edit an existing pin to add more.`
+                        : `Add a fact ${characterName} should never forget…`
+                    }
+                    disabled={addingPin || pinLimitReached}
+                    className="rp-pin-input"
+                  />
+                  {newPinContent.length > 1200 && (
+                    <p className="rp-memory-count text-right">{newPinContent.length} / {MAX_MEMORY_PIN_LENGTH}</p>
+                  )}
+                  <div className="rp-pin-form-row">
+                    <label className="rp-pin-select-label">
+                      <span>Type</span>
+                      <select
+                        value={newPinCategory}
+                        onChange={(e) => setNewPinCategory(e.target.value)}
+                        disabled={addingPin}
+                        aria-label="New pin category"
+                      >
+                        {newPinOptions.map((cat) => (
+                          <option key={cat} value={cat}>
+                            {memoryCategoryLabel(cat)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {conversationId && (
+                      <div className="rp-scope-toggle" role="group" aria-label="Who should remember this pin?">
+                        <button
+                          type="button"
+                          aria-pressed={newPinScope === "story"}
+                          onClick={() => setNewPinScope("story")}
+                          disabled={addingPin}
+                        >
+                          This story
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={newPinScope === "global"}
+                          onClick={() => setNewPinScope("global")}
+                          disabled={addingPin}
+                        >
+                          All stories
+                        </button>
+                      </div>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={addingPin || pinLimitReached || !newPinContent.trim()}
+                      className="rp-pin-add-btn"
+                    >
+                      {addingPin ? "Pinning…" : "＋ Pin"}
+                    </button>
+                  </div>
+                </form>
+                {pinError && (
+                  <p role="alert" className="rp-memory-alert">
+                    {pinError}
+                  </p>
+                )}
+
+                {pins.length > 0 && (
+                  <div className="rp-pin-tools">
+                    <input
+                      type="search"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      placeholder="Search pinned memories…"
+                      aria-label="Search pinned memories"
+                      className="rp-pin-search"
+                    />
+                    {categoryFilters.length > 1 && (
+                      <div className="rp-pin-filters" role="group" aria-label="Filter pins by category">
+                        <button
+                          type="button"
+                          aria-pressed={categoryFilter === "all"}
+                          onClick={() => setCategoryFilter("all")}
+                        >
+                          All
+                        </button>
+                        {categoryFilters.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            aria-pressed={categoryFilter === cat}
+                            onClick={() => setCategoryFilter(cat)}
+                          >
+                            {memoryCategoryLabel(cat)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {pins.length === 0 ? (
+                  <div className="rp-pin-empty">
+                    <span aria-hidden="true">📌</span>
+                    <p>
+                      <strong>No pinned memories yet.</strong> Pin a promise, a nickname, or a boundary —{" "}
+                      {characterName} will carry it into every reply.
+                    </p>
+                  </div>
+                ) : visiblePins.length === 0 ? (
+                  <div className="rp-pin-empty">
+                    <p>No pinned memories match your filter.</p>
+                    <button
+                      type="button"
+                      className="rp-story-mini"
+                      onClick={() => {
+                        setSearch("");
+                        setCategoryFilter("all");
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="rp-pin-list" aria-label="Pinned memories">
+                    {visiblePins.map((pin) => {
+                      const editing = editingPinId === pin.id;
+                      const scope: PinScope =
+                        conversationId && pin.conversationId === conversationId ? "story" : "global";
+                      const savingThis = savingPinId === pin.id;
+                      const deletingThis = deletingPinId === pin.id;
+                      const previewLabel = pin.content.length > 48 ? `${pin.content.slice(0, 48)}…` : pin.content;
+                      return (
+                        <li key={pin.id} className={`rp-pin-card ${editing ? "rp-pin-card-editing" : ""}`}>
+                          {editing ? (
+                            <div className="rp-pin-edit">
+                              <textarea
+                                value={editPinContent}
+                                onChange={(e) => setEditPinContent(e.target.value)}
+                                onKeyDown={(e) => onEditPinKeyDown(e, pin)}
+                                rows={3}
+                                maxLength={MAX_MEMORY_PIN_LENGTH}
+                                aria-label="Edit pinned memory"
+                                disabled={savingThis}
+                                className="rp-pin-input"
+                              />
+                              <div className="rp-pin-form-row">
+                                <label className="rp-pin-select-label">
+                                  <span>Type</span>
+                                  <select
+                                    value={editPinCategory}
+                                    onChange={(e) => setEditPinCategory(e.target.value)}
+                                    disabled={savingThis}
+                                    aria-label="Pin category"
+                                  >
+                                    {editPinOptions.map((cat) => (
+                                      <option key={cat} value={cat}>
+                                        {memoryCategoryLabel(cat)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                {conversationId && (
+                                  <div className="rp-scope-toggle" role="group" aria-label="Pin scope">
+                                    <button
+                                      type="button"
+                                      aria-pressed={editPinScope === "story"}
+                                      onClick={() => setEditPinScope("story")}
+                                      disabled={savingThis}
+                                    >
+                                      This story
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-pressed={editPinScope === "global"}
+                                      onClick={() => setEditPinScope("global")}
+                                      disabled={savingThis}
+                                    >
+                                      All stories
+                                    </button>
+                                  </div>
+                                )}
+                                <div className="rp-pin-card-actions">
+                                  <button
+                                    type="button"
+                                    onClick={cancelEditPin}
+                                    disabled={savingThis}
+                                    className="rp-story-mini"
+                                  >
+                                    Cancel
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => savePin(pin)}
+                                    disabled={savingThis || !editPinContent.trim()}
+                                    className="rp-story-mini rp-story-save"
+                                  >
+                                    {savingThis ? "Saving…" : "Save"}
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="rp-pin-card-top">
+                                <span className="rp-pin-tag">{memoryCategoryLabel(pin.category)}</span>
+                                <span className={`rp-pin-scope ${scope === "global" ? "rp-pin-scope-global" : ""}`}>
+                                  {scope === "global" ? "All stories" : "This story"}
+                                </span>
+                                <div className="rp-pin-card-actions">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEditPin(pin)}
+                                    disabled={Boolean(savingPinId) || Boolean(deletingPinId)}
+                                    className="rp-story-icon"
+                                    aria-label={`Edit pinned memory: ${previewLabel}`}
+                                    title="Edit pin"
+                                  >
+                                    ✎
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => deletePin(pin)}
+                                    disabled={deletingThis || Boolean(savingPinId)}
+                                    className="rp-story-icon rp-story-delete"
+                                    aria-label={`Delete pinned memory: ${previewLabel}`}
+                                    title="Remove pin"
+                                  >
+                                    {deletingThis ? "…" : "🗑"}
+                                  </button>
+                                </div>
+                              </div>
+                              <p className="rp-pin-content">{pin.content}</p>
+                            </>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </section>
+            </>
+          )}
+        </div>
+
+        <div className="rp-memory-actions">
           <button
+            type="button"
             onClick={() => setConfirmForgetOpen(true)}
-            disabled={loading || saving || (!summary && summarizedThrough === 0)}
-            className="text-sm text-rose/80 hover:text-rose focus-ring rounded px-2 py-1 disabled:opacity-30 transition-colors"
+            disabled={loading || busy || !canForget}
+            className="rp-memory-forget"
           >
-            🗑 Forget everything
+            🗑 {conversationId ? "Forget this story's memory" : "Forget memory"}
           </button>
-          <div className="flex gap-3">
-            <button onClick={onClose} className="text-sm px-4 py-2 rounded-full border border-parchment/20 hover:border-gold/50 focus-ring transition-all hover:bg-white/5">
-              Cancel
+          <div className="rp-memory-footer-buttons">
+            <button type="button" onClick={onClose} disabled={busy} className="rp-memory-close">
+              Close
             </button>
             <button
-              onClick={onSave}
-              disabled={loading || saving}
-              className="text-sm bg-gold text-ink px-4 py-2 rounded-full font-medium hover:brightness-110 focus-ring disabled:opacity-50 btn-shine shadow-lg shadow-gold/15"
+              type="button"
+              onClick={saveSummary}
+              disabled={loading || busy || !dirty}
+              className="rp-memory-save"
             >
-              {saving ? "Saving…" : "Save"}
+              {savingSummary ? "Saving…" : dirty ? "Save summary" : "Saved ✓"}
             </button>
           </div>
         </div>
@@ -154,12 +826,22 @@ export default function MemoryPanel({ open, characterId, characterName, onClose 
 
       <ConfirmDialog
         open={confirmForgetOpen}
-        title={`Forget everything ${characterName} remembers?`}
-        description="This clears the long-term memory summary. Recent messages in this conversation are unaffected."
-        confirmLabel="Forget"
+        title={
+          conversationId
+            ? `Forget this story's memory with ${characterName}?`
+            : `Forget everything ${characterName} remembers?`
+        }
+        description={
+          conversationId
+            ? `This clears the running summary and deletes pinned memories that belong only to “${scopeTitle}”. Pins marked “All stories” and your recent unsummarized messages (including ${characterName}'s last reply) stay in view, and no messages are deleted.`
+            : `This clears the running summary and deletes pinned memories for ${characterName}. Your recent unsummarized messages (including ${characterName}'s last reply) stay in view, and no messages are deleted.`
+        }
+        confirmLabel={forgetting ? "Forgetting…" : "Forget"}
         destructive
-        onConfirm={onForget}
-        onCancel={() => setConfirmForgetOpen(false)}
+        onConfirm={forgetMemory}
+        onCancel={() => {
+          if (!forgetting) setConfirmForgetOpen(false);
+        }}
       />
     </div>
   );

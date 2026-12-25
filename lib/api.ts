@@ -1,15 +1,23 @@
-// The backend (Express, deployed on Render) lives on a different origin
-// than this frontend (Next.js, deployed on Netlify), so every request needs
-// an absolute URL plus credentials: "include" so the cross-site session
-// cookie is sent/received (see the backend's lib/auth.ts for the matching
-// SameSite=None; Secure cookie config). Some mobile browsers (iOS Safari's
-// tracking prevention, many in-app browsers) silently drop that cookie
-// entirely, so we also attach the token from lib/authToken.ts as a Bearer
-// header on every request. The backend uses the bearer token first, so an
-// expired token must be removed even when a valid cookie may still exist.
+// The backend (Express, deployed on Render) can either live on a different
+// origin than this frontend (Next.js, deployed on Netlify) OR be proxied
+// through the same origin (NEXT_PUBLIC_API_URL=same-origin + API_PROXY_TARGET
+// in next.config.mjs or a Netlify /api/* redirect).
+//
+// In cross-origin mode every request uses credentials: "include" (for
+// SameSite=None; Secure; Partitioned cookies) AND attaches the stored session
+// token as a Bearer header so iOS Safari ITP / in-app browsers never lose auth.
+// In same-origin proxy mode API_URL is "" so cookies are 100% first-party
+// SameSite=Lax on iOS Safari as well.
 import { clearAuthToken, getAuthToken } from "@/lib/authToken";
 
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000").replace(/\/$/, "");
+function resolveApiUrl(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "http://localhost:4000";
+  if (trimmed === "/" || trimmed.toLowerCase() === "same-origin") return "";
+  return trimmed.replace(/\/+$/, "");
+}
+
+export const API_URL = resolveApiUrl(process.env.NEXT_PUBLIC_API_URL);
 
 /**
  * fetch wrapper for JSON API calls. Prefixes API_URL, always sends cookies

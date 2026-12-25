@@ -1,21 +1,27 @@
 /**
  * Speaker handoff display.
  *
- * The backend lets another of the user's characters take over a reply from
- * inside a chat ("*amy comes in* come in amy"). That reply is stored in this
- * chat and opens with "Name: ". These helpers recognise such replies so the UI
- * can label the right speaker instead of always showing the chat's character.
+ * The backend lets another character take over a reply from inside a chat
+ * ("*Abigail leaves and Amy takes over*"). That reply is stored in this chat
+ * and may open with "Name: ", "**Name**: ", or "*Name:* ". These helpers
+ * recognize such replies so the UI labels the active speaker cleanly instead
+ * of always showing the chat's primary character.
  *
- * The stored text is never changed; this is display only. To avoid mistaking
- * an ordinary "Listen: ..." for a speaker, a prefix only counts when the user's
- * latest message mentions that name, or the previous reply already had the same
- * speaker (an ongoing handoff). This mirrors the backend's own rule.
+ * Stored text is never modified; this is display only. To avoid mistaking an
+ * ordinary "Listen: ..." or "Note: ..." for a speaker, a prefix only counts
+ * when the recent user messages mention that name (or an ongoing handoff is
+ * already active for that speaker). This mirrors the backend's speaker handoff
+ * detector.
  */
 
 export type SpeakerMessage = { role: string; content: string };
 export type SpeakerInfo = { speaker: string; text: string };
 
-const PREFIX = /^\s*(?:\*\*)?([\p{Lu}][\p{L}\p{M}'’.\- ]{0,29}?)(?:\*\*)?:[ \t]+(?=\S)/u;
+const PREFIX = /^\s*(?:\*{1,2})?([\p{Lu}][\p{L}\p{M}'’.\- ]{0,29}?)(?:\*{1,2})?:(?:\*{1,2})?[ \t]+(?=\S)/u;
+const NON_SPEAKER_PREFIXES = new Set([
+  "note", "tip", "warning", "hint", "listen", "look", "wait", "update",
+  "scene", "setting", "time", "location", "ooc", "narrator", "system",
+]);
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -29,21 +35,27 @@ export function mentionsName(text: string, name: string): boolean {
 /** Per-message speaker info (null for the chat's own character and for user messages). */
 export function computeSpeakers(messages: SpeakerMessage[], characterName: string): (SpeakerInfo | null)[] {
   const own = characterName.trim().toLowerCase();
-  let lastUserText = "";
+  const recentUsers: string[] = [];
   let ongoing = "";
+
   return messages.map((message) => {
     if (message.role === "user") {
-      lastUserText = message.content;
+      recentUsers.push(message.content);
+      if (recentUsers.length > 2) recentUsers.shift();
       return null;
     }
     if (message.role !== "assistant") return null;
+
     const match = PREFIX.exec(message.content);
     const name = match?.[1]?.trim() ?? "";
-    if (!match || !name || name.toLowerCase() === own) {
+    const lower = name.toLowerCase();
+    if (!match || !name || lower === own || NON_SPEAKER_PREFIXES.has(lower)) {
       ongoing = "";
       return null;
     }
-    if (mentionsName(lastUserText, name) || ongoing.toLowerCase() === name.toLowerCase()) {
+
+    const mentionedRecently = recentUsers.some((text) => mentionsName(text, name));
+    if (mentionedRecently || ongoing.toLowerCase() === lower) {
       ongoing = name;
       return { speaker: name, text: message.content.slice(match[0].length) };
     }

@@ -53,9 +53,14 @@ export default function ChatHistoryPage() {
 
   function refresh() {
     setCharacters(null);
+    setErrorMsg(null);
     apiFetch("/api/characters")
-      .then((r) => (r.ok ? r.json() : { characters: [] }))
-      .then((d) => setCharacters(d.characters ?? []));
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Couldn't load chat history."))))
+      .then((d) => setCharacters(d.characters ?? []))
+      .catch(() => {
+        setCharacters([]);
+        setErrorMsg("Couldn't reach the server to load chat history.");
+      });
   }
 
   // Only chats that actually have history are worth showing here — a

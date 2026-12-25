@@ -10,6 +10,7 @@ import { resolveMediaUrl } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
 import RequireAuth from "@/components/RequireAuth";
 import AppShell from "@/components/AppShell";
+import ConfirmDialog from "@/components/ConfirmDialog";
 import WelcomeOnboarding from "@/components/WelcomeOnboarding";
 import ExploreCharacterCard, {
   ExploreCharacterCardSkeleton,
@@ -72,6 +73,7 @@ export default function ExplorePage() {
   const [reportStatus, setReportStatus] = useState<"idle" | "sending" | "sent">("idle");
   const [reportError, setReportError] = useState("");
   const [nsfwEnabled, setNsfwEnabled] = useState(false);
+  const [nsfwConfirmOpen, setNsfwConfirmOpen] = useState(false);
   const [nsfwReady, setNsfwReady] = useState(false);
   const [saved, setSaved] = useState<string[]>([]);
   const [userId, setUserId] = useState("");
@@ -106,19 +108,20 @@ export default function ExplorePage() {
     if (!writeLocal(`rolichat:saved:${userId}`, next)) setError("Saved for this visit. Browser storage is unavailable.");
   }
 
-  function toggleNsfw() {
-    if (!nsfwReady || !userId) return;
-    if (!nsfwEnabled) {
-      const confirmed = window.confirm(
-        "This will show explicit (18+) characters. Continue only if you're an adult and want to see mature content."
-      );
-      if (!confirmed) return;
-    }
-    const next = !nsfwEnabled;
+  function applyNsfwMode(next: boolean) {
     setNsfwEnabled(next);
     if (!saveExploreNsfwPreference(userId, next)) {
       setError("18+ mode changed for this page, but your browser blocked session storage, so it may reset after navigation.");
     }
+  }
+
+  function toggleNsfw() {
+    if (!nsfwReady || !userId) return;
+    if (!nsfwEnabled) {
+      setNsfwConfirmOpen(true);
+      return;
+    }
+    applyNsfwMode(false);
   }
 
   useEffect(() => {
@@ -378,6 +381,17 @@ export default function ExplorePage() {
             </div>
           </div>
         )}
+        <ConfirmDialog
+          open={nsfwConfirmOpen}
+          title="Show explicit (18+) characters?"
+          description="This switches Discover to adult/explicit characters. Continue only if you're 18 or older and want to view mature content."
+          confirmLabel="Turn on 18+"
+          onConfirm={() => {
+            setNsfwConfirmOpen(false);
+            applyNsfwMode(true);
+          }}
+          onCancel={() => setNsfwConfirmOpen(false)}
+        />
       </AppShell>
     </RequireAuth>
   );

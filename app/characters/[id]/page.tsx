@@ -4,12 +4,14 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { apiFetch, resolveMediaUrl } from "@/lib/api";
+import { fetchAndCacheUser } from "@/lib/authCache";
 import RequireAuth from "@/components/RequireAuth";
 import AppShell from "@/components/AppShell";
 import { inferTags, formatRemixCount, type ExploreCardCharacter } from "@/components/ExploreCharacterCard";
 import { getCharacterBackground } from "@/lib/characterBackgrounds";
 
 type CharacterDetail = ExploreCardCharacter & {
+  ownerId?: string;
   backgroundUrl?: string | null;
   backstory?: string;
   greeting?: string;
@@ -28,6 +30,7 @@ export default function CharacterDetailPage() {
   const router = useRouter();
 
   const [character, setCharacter] = useState<CharacterDetail | null>(null);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
@@ -50,6 +53,11 @@ export default function CharacterDetailPage() {
     }
 
     let ignore = false;
+    fetchAndCacheUser()
+      .then((user) => {
+        if (!ignore) setCurrentUserId(user?.id ?? null);
+      })
+      .catch(() => {});
     apiFetch(`/api/characters/${id}`)
       .then(async (r) => (r.ok ? r.json() : Promise.reject()))
       .then((data) => {
@@ -73,6 +81,10 @@ export default function CharacterDetailPage() {
   async function onStartChat() {
     if (!character || starting) return;
     setError("");
+    if (currentUserId && character.ownerId === currentUserId) {
+      router.push(`/chat/${character.id}`);
+      return;
+    }
     setStarting(true);
     try {
       const res = await apiFetch(`/api/characters/${character.id}/remix`, { method: "POST" });

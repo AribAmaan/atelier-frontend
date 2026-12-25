@@ -115,8 +115,9 @@ export default function DashboardPage() {
 
   useEffect(() => {
     apiFetch("/api/auth/me")
-      .then((r) => r.json())
-      .then((d) => setDisplayName(d.user?.displayName ?? ""));
+      .then((r) => (r.ok ? r.json() : { user: null }))
+      .then((d: { user?: { displayName?: string } | null }) => setDisplayName(d.user?.displayName ?? ""))
+      .catch(() => {});
     loadCharacters();
   }, []);
 
@@ -191,46 +192,51 @@ export default function DashboardPage() {
     e.preventDefault();
     setError("");
     setSaving(true);
-    const res = await apiFetch("/api/characters", {
-      method: "POST",
-      body: JSON.stringify({
-        name,
-        tagline,
-        personality,
-        backstory,
-        greeting,
-        avatarEmoji,
-        isExplicit,
-        roleplayNotes: isExplicit ? roleplayNotes : "",
-        avatarPrompt,
-        scenePromptTemplate,
-        examples,
-        tags,
-      }),
-    });
-    setSaving(false);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      setError(data.error || "Couldn't create that character.");
-      return;
-    }
-    setName("");
-    setTagline("");
-    setPersonality("");
-    setBackstory("");
-    setGreeting("");
-    setAvatarEmoji("🌸");
-    setIsExplicit(false);
-    setRoleplayNotes("");
-    setAvatarPrompt("");
-    setScenePromptTemplate("");
-    setExamples("[]");
-    setTags("[]");
-    setShowForm(false);
-    if (data.character?.id) {
-      router.push(`/characters/${data.character.id}/edit`);
-    } else {
-      loadCharacters();
+    try {
+      const res = await apiFetch("/api/characters", {
+        method: "POST",
+        body: JSON.stringify({
+          name,
+          tagline,
+          personality,
+          backstory,
+          greeting,
+          avatarEmoji,
+          isExplicit,
+          roleplayNotes: isExplicit ? roleplayNotes : "",
+          avatarPrompt,
+          scenePromptTemplate,
+          examples,
+          tags,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Couldn't create that character.");
+        return;
+      }
+      setName("");
+      setTagline("");
+      setPersonality("");
+      setBackstory("");
+      setGreeting("");
+      setAvatarEmoji("🌸");
+      setIsExplicit(false);
+      setRoleplayNotes("");
+      setAvatarPrompt("");
+      setScenePromptTemplate("");
+      setExamples("[]");
+      setTags("[]");
+      setShowForm(false);
+      if (data.character?.id) {
+        router.push(`/characters/${data.character.id}/edit`);
+      } else {
+        loadCharacters();
+      }
+    } catch {
+      setError("Couldn't reach the server. Please try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -241,9 +247,17 @@ export default function DashboardPage() {
   async function confirmDelete() {
     if (!pendingDeleteId) return;
     setDeleting(true);
+    setError("");
     try {
-      await apiFetch(`/api/characters/${pendingDeleteId}`, { method: "DELETE" });
+      const res = await apiFetch(`/api/characters/${pendingDeleteId}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || "Couldn't delete that character.");
+        return;
+      }
       await loadCharacters();
+    } catch {
+      setError("Couldn't reach the server to delete that character.");
     } finally {
       setDeleting(false);
       setPendingDeleteId(null);

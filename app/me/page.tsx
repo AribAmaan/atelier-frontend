@@ -18,11 +18,22 @@ type UserProfile = {
   username?: string | null;
   highlights?: string | null;
   avatarUrl?: string | null;
+  personaName?: string | null;
+  personaGender?: string | null;
+  personaPronouns?: string | null;
+  personaDetails?: string | null;
   explicitMode?: boolean;
   blurExplicitImages?: boolean;
   defaultModel?: string | null;
   preferredLanguage?: string | null;
 };
+
+function normalizePreferredLanguage(raw?: string | null): string {
+  const clean = (raw ?? "").trim();
+  if (!clean || clean.toLowerCase() === "en") return "English";
+  if (clean.toLowerCase() === "hi") return "Hindi";
+  return clean;
+}
 
 export default function MePage() {
   const router = useRouter();
@@ -34,6 +45,10 @@ export default function MePage() {
   const [username, setUsername] = useState("");
   const [name, setName] = useState("");
   const [highlights, setHighlights] = useState("");
+  const [personaName, setPersonaName] = useState("");
+  const [personaPronouns, setPersonaPronouns] = useState("");
+  const [personaGender, setPersonaGender] = useState("");
+  const [personaDetails, setPersonaDetails] = useState("");
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
@@ -46,14 +61,23 @@ export default function MePage() {
 
   useEffect(() => {
     apiFetch("/api/auth/me")
-      .then((r) => r.json().catch(() => ({})))
-      .then((d) => {
+      .then((r) => (r.ok ? r.json().catch(() => ({ user: null })) : { user: null }))
+      .then((d: { user?: UserProfile | null }) => {
         if (!d.user) return;
         setProfile(d.user);
-        setUsername(d.user.username ?? d.user.displayName ?? "");
+        // Never pre-fill username from displayName (displayName allows spaces,
+        // whereas backend usernames only allow 3-30 letters, numbers, or "_").
+        setUsername(d.user.username ?? "");
         setName(d.user.displayName ?? "");
         setHighlights(d.user.highlights ?? "");
+        setPersonaName(d.user.personaName ?? "");
+        setPersonaPronouns(d.user.personaPronouns ?? "");
+        setPersonaGender(d.user.personaGender ?? "");
+        setPersonaDetails(d.user.personaDetails ?? "");
         setAvatarPreview(d.user.avatarUrl ?? null);
+      })
+      .catch(() => {
+        setSaveMsg("Couldn't load profile right now. Try refreshing.");
       });
   }, []);
 
@@ -101,6 +125,10 @@ export default function MePage() {
           displayName: name,
           username,
           highlights,
+          personaName,
+          personaPronouns,
+          personaGender,
+          personaDetails,
           explicitMode: profile?.explicitMode,
           blurExplicitImages: profile?.blurExplicitImages,
           defaultModel: profile?.defaultModel,
@@ -113,7 +141,11 @@ export default function MePage() {
       if (data.user) {
         setProfile(data.user);
         if (data.user.displayName) setName(data.user.displayName);
-        if (data.user.username) setUsername(data.user.username);
+        setUsername(data.user.username ?? "");
+        setPersonaName(data.user.personaName ?? "");
+        setPersonaPronouns(data.user.personaPronouns ?? "");
+        setPersonaGender(data.user.personaGender ?? "");
+        setPersonaDetails(data.user.personaDetails ?? "");
       }
     } catch (err: any) {
       setSaveMsg(err.message || "Something went wrong.");
@@ -258,18 +290,18 @@ export default function MePage() {
 
                 {/* Username */}
                 <div>
-                  <label className="block text-xs text-parchment/70 mb-1">Username <span className="text-rose">*</span></label>
+                  <label className="block text-xs text-parchment/70 mb-1">Username <span className="text-parchment/40">(optional)</span></label>
                   <input
                     type="text"
-                    required
-                    maxLength={20}
+                    maxLength={30}
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
+                    placeholder="e.g. night_owl"
                     className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring text-sm"
                   />
                   <div className="flex items-start justify-between mt-1">
-                    <p className="text-[10px] text-parchment/40">Your unique public name visible to community.</p>
-                    <p className="text-[10px] text-parchment/40 shrink-0 ml-2">{username.length}/20</p>
+                    <p className="text-[10px] text-parchment/40">3–30 letters, numbers, or underscores (no spaces).</p>
+                    <p className="text-[10px] text-parchment/40 shrink-0 ml-2">{username.length}/30</p>
                   </div>
                 </div>
 
@@ -279,14 +311,70 @@ export default function MePage() {
                   <input
                     type="text"
                     required
-                    maxLength={20}
+                    maxLength={100}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring text-sm"
                   />
                   <div className="flex items-start justify-between mt-1">
                     <p className="text-[10px] text-parchment/40">The name you&apos;ll use for chatting</p>
-                    <p className="text-[10px] text-parchment/40 shrink-0 ml-2">{name.length}/20</p>
+                    <p className="text-[10px] text-parchment/40 shrink-0 ml-2">{name.length}/100</p>
+                  </div>
+                </div>
+
+                {/* Roleplay Persona (injected into every chat prompt) */}
+                <div className="rounded-xl border border-white/10 bg-surface-raised/40 p-4 space-y-3">
+                  <div>
+                    <p className="text-xs font-medium text-parchment/85">Roleplay persona (optional)</p>
+                    <p className="text-[10px] text-parchment/45 mt-0.5">
+                      Characters use this automatically so they remember your name, pronouns, and background across every story.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-parchment/60 mb-1">Persona name</label>
+                      <input
+                        type="text"
+                        maxLength={80}
+                        value={personaName}
+                        onChange={(e) => setPersonaName(e.target.value)}
+                        placeholder="What they call you"
+                        className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-1.5 focus-ring text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-parchment/60 mb-1">Pronouns</label>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={personaPronouns}
+                        onChange={(e) => setPersonaPronouns(e.target.value)}
+                        placeholder="he/him, she/her, they/them"
+                        className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-1.5 focus-ring text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-parchment/60 mb-1">Gender</label>
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={personaGender}
+                        onChange={(e) => setPersonaGender(e.target.value)}
+                        placeholder="Optional"
+                        className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-1.5 focus-ring text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-parchment/60 mb-1">About your persona</label>
+                    <textarea
+                      value={personaDetails}
+                      onChange={(e) => setPersonaDetails(e.target.value)}
+                      maxLength={2000}
+                      rows={3}
+                      placeholder="Appearance, personality, or background details characters should know about you…"
+                      className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring text-sm resize-y"
+                    />
                   </div>
                 </div>
 
@@ -389,17 +477,18 @@ export default function MePage() {
                     </div>
                     <div className="relative">
                       <select
-                        value={profile?.preferredLanguage || "English"}
+                        value={normalizePreferredLanguage(profile?.preferredLanguage)}
                         disabled={settingSaving === "preferredLanguage"}
                         onChange={(e) => updateSetting("preferredLanguage", e.target.value)}
                         className="text-xs text-parchment/70 bg-plum-deep border border-white/10 pl-3 pr-6 py-1.5 rounded-full hover:border-gold focus-ring transition-colors disabled:opacity-60 appearance-none cursor-pointer"
                       >
-                        <option>English</option>
-                        <option>Spanish</option>
-                        <option>French</option>
-                        <option>German</option>
-                        <option>Portuguese</option>
-                        <option>Japanese</option>
+                        <option value="English">English</option>
+                        <option value="Hindi">Hindi</option>
+                        <option value="Spanish">Spanish</option>
+                        <option value="French">French</option>
+                        <option value="German">German</option>
+                        <option value="Portuguese">Portuguese</option>
+                        <option value="Japanese">Japanese</option>
                       </select>
                       <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] text-parchment/40">▸</span>
                     </div>
