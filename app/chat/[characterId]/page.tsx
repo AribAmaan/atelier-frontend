@@ -262,7 +262,7 @@ function renderInline(line: string, novelNarration = false, highlightUnquotedSpe
     if (seg.kind === "dialogue") {
       return <span key={idx} className="rp-prose-dialogue">{seg.text}</span>;
     }
-    if (highlightUnquotedSpeech && seg.text.trim()) {
+    if (highlightUnquotedSpeech && seg.text.trim() && /[\p{L}\p{N}]/u.test(seg.text)) {
       return <span key={idx} className="rp-prose-dialogue">{seg.text}</span>;
     }
     return seg.text;
@@ -416,6 +416,7 @@ export default function ChatPage() {
   const conversationIdRef = useRef<string | null>(null);
   const conversationsRef = useRef<ChatConversation[]>([]);
   const draftKeyRef = useRef("");
+  const prevDraftScopeRef = useRef("");
   const loadSeqRef = useRef(0);
   const inputRef = useRef("");
   const messagesRef = useRef<Message[]>([]);
@@ -703,6 +704,7 @@ export default function ChatPage() {
     setInput("");
     inputRef.current = "";
     draftKeyRef.current = "";
+    prevDraftScopeRef.current = "";
     setLoadError("");
     setNotFound(false);
     setStory(DEFAULT_STORY);
@@ -810,8 +812,11 @@ export default function ChatPage() {
     if (!currentUser?.id || !character?.id) return;
     const baseKey = `rolichat:story:${currentUser.id}:${character.id}`;
     const scopedKey = conversationId ? `${baseKey}:${conversationId}` : baseKey;
+    const isInitialBind = prevDraftScopeRef.current === "";
+    const scopeChanged = prevDraftScopeRef.current !== scopedKey;
     localKeyRef.current = scopedKey;
     draftKeyRef.current = `${scopedKey}:draft`;
+    prevDraftScopeRef.current = scopedKey;
 
     const scopedStory = loadStory(scopedKey);
     const hasScopedStory = Boolean(
@@ -819,8 +824,18 @@ export default function ChatPage() {
     );
     setStory(hasScopedStory ? scopedStory : loadStory(baseKey));
 
-    const draft = readLocal<unknown>(draftKeyRef.current, readLocal<unknown>(`${baseKey}:draft`, ""));
-    setInput(typeof draft === "string" ? draft.slice(0, MAX_MESSAGE_LENGTH) : "");
+    // Only fall back to the legacy unscoped draft key when no conversationId
+    // exists, so an old draft never leaks onto every newly created story.
+    // Also never wipe text the user already began typing before /api/auth/me resolved.
+    const storedDraft = conversationId
+      ? readLocal<unknown>(draftKeyRef.current, "")
+      : readLocal<unknown>(draftKeyRef.current, readLocal<unknown>(`${baseKey}:draft`, ""));
+    const nextDraft = typeof storedDraft === "string" ? storedDraft.slice(0, MAX_MESSAGE_LENGTH) : "";
+    if (isInitialBind && inputRef.current.length > 0) {
+      writeLocal(draftKeyRef.current, inputRef.current);
+    } else if (scopeChanged) {
+      setInput(nextDraft);
+    }
     return () => {
       localKeyRef.current = "";
       draftKeyRef.current = "";
@@ -961,6 +976,10 @@ export default function ChatPage() {
     onFatal: (message: string) => void
   ): Promise<StreamOutcome> {
     if (!res.ok || !res.body) {
+      if (res.status === 401) {
+        router.replace(`/login?next=${encodeURIComponent(`/chat/${characterId}`)}`);
+        return { ok: false, aborted: true, networkError: false, fatal: true, fatalMessage: "Not signed in.", text: "", sawFinal: false };
+      }
       const data = await res.json().catch(() => ({}));
       const message = data.error || "Something went wrong.";
       setError(message);
@@ -1210,6 +1229,12 @@ export default function ChatPage() {
       if (!isAbortError(err)) {
         setError("Lost connection while streaming the reply.");
         setMessages((prev: Message[]) => prev.filter((m) => m.id !== assistantId));
+      } else {
+        setMessages((prev: Message[]) =>
+          prev
+            .map((m) => (m.id === assistantId ? { ...m, streaming: false, pending: false } : m))
+            .filter((m) => !(m.id === assistantId && !m.content.trim()))
+        );
       }
     } finally {
       if (isStillOnThread(action.conversationId)) {
@@ -1680,8 +1705,16 @@ export default function ChatPage() {
       return;
     }
 
+    if (playingIdRef.current !== null) {
+      audioEl.pause();
+      setPlayingId(null);
+    }
+
     const seq = ++speakSeqRef.current;
-    const cached = audioCacheRef.current.get(id);
+    // Key cache by message id + exact text so swiping or editing a reply
+    // never plays stale audio from an earlier variant.
+    const cacheKey = `${id}\0${content}`;
+    const cached = audioCacheRef.current.get(cacheKey);
     if (cached) {
       audioEl.src = cached;
       audioEl.playbackRate = voiceSpeed;
@@ -1711,7 +1744,7 @@ export default function ChatPage() {
       if (seq !== speakSeqRef.current) return;
       const url = URL.createObjectURL(blob);
       const cache = audioCacheRef.current;
-      cache.set(id, url);
+      cache.set(cacheKey, url);
       if (cache.size > 20) {
         const oldest = cache.keys().next().value!;
         URL.revokeObjectURL(cache.get(oldest)!);
@@ -2594,8 +2627,12 @@ export default function ChatPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    const last = messages[messages.length - 1];
-                    if (last?.content && last.role === "assistant") void onSpeak(last.id, last.content);
+                    const lastIdx = messages.length - 1;
+                    const last = messages[lastIdx];
+                    if (last?.content && last.role === "assistant") {
+                      const lastGuest = speakers[lastIdx];
+                      void onSpeak(last.id, lastGuest ? lastGuest.text : last.content);
+                    }
                   }}
                   disabled={messages.length === 0}
                   className="quick-action-btn"
@@ -2755,7 +2792,7 @@ export default function ChatPage() {
             </div>
           )}
 
-          <audio ref={audioElRef} onEnded={() => setPlayingId(null)} className="hidden" />
+          <audio ref={audioElRef} onEnded={() => setPlayingId(null)} onError={() => setPlayingId(null)} className="hidden" />
 
           {voiceError && (
             <div className="fixed bottom-6 left-1/2 -translate-x-1/2 bg-rose/90 text-ink text-sm px-4 py-2 rounded-full shadow-lg toast-in z-50">

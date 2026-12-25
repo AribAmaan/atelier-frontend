@@ -101,7 +101,7 @@ export default function DashboardPage() {
   const [avatarPrompt, setAvatarPrompt] = useState("");
   const [scenePromptTemplate, setScenePromptTemplate] = useState("");
   const [examples, setExamples] = useState("[]");
-  const [tags, setTags] = useState("[]");
+  const [tags, setTags] = useState("");
   const [draftExplicit, setDraftExplicit] = useState(false);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -226,7 +226,7 @@ export default function DashboardPage() {
       setAvatarPrompt("");
       setScenePromptTemplate("");
       setExamples("[]");
-      setTags("[]");
+      setTags("");
       setShowForm(false);
       if (data.character?.id) {
         router.push(`/characters/${data.character.id}/edit`);
@@ -439,7 +439,7 @@ export default function DashboardPage() {
           <label className="block text-sm mb-1.5 text-parchment/60">Appearance description (optional)</label>
           <textarea
             value={avatarPrompt}
-            onChange={(e) => setAvatarPrompt(e.target.value.slice(0, MAX_FIELD_LENGTH))}
+            onChange={(e) => setAvatarPrompt(e.target.value.slice(0, 2000))}
             rows={3}
             className="w-full mb-2 rounded-xl bg-plum-deep/80 border border-white/10 px-4 py-2.5 focus-ring text-sm placeholder:text-parchment/25"
             placeholder="e.g. mid-20s woman, sharp jawline, silver bob haircut, emerald eyes, worn leather jacket..."
@@ -452,7 +452,7 @@ export default function DashboardPage() {
           <label className="block text-sm mb-1.5 text-parchment/60">Art style / setting (optional)</label>
           <textarea
             value={scenePromptTemplate}
-            onChange={(e) => setScenePromptTemplate(e.target.value.slice(0, MAX_FIELD_LENGTH))}
+            onChange={(e) => setScenePromptTemplate(e.target.value.slice(0, 2000))}
             rows={2}
             className="w-full mb-2 rounded-xl bg-plum-deep/80 border border-white/10 px-4 py-2.5 focus-ring text-sm placeholder:text-parchment/25"
             placeholder="e.g. moody film noir lighting, rain-slicked city streets, muted color palette..."

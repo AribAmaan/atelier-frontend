@@ -190,12 +190,36 @@ function pushNarrationRun(out: ProseSegment[], raw: string, styleAsAction: boole
   if (trail) out.push({ kind: "text", text: trail });
 }
 
+function splitActionBlock(block: string): string[] {
+  if (block.length < 60 || !block.includes("*")) return [block];
+  // Split around full-sentence *action.* (or *action*.) beats of at least 12
+  // chars so walls of inline action + dialogue breathe across paragraphs
+  // without breaking short inline beats like `*nods* Hi`.
+  const fullActionRe = /\*[^*\n]{12,}(?:[.!?…]\*|\*[.!?…]+)/g;
+  const matches = [...block.matchAll(fullActionRe)];
+  if (matches.length === 0) return [block];
+
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const m of matches) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const before = block.slice(cursor, start).trim();
+    if (before) parts.push(before);
+    parts.push(m[0].trim());
+    cursor = end;
+  }
+  const tail = block.slice(cursor).trim();
+  if (tail) parts.push(tail);
+  return parts.length >= 2 ? parts : [block];
+}
+
 /**
  * Split a chat message into display paragraphs. Respects explicit blank lines
- * (`\n\n`). If an assistant reply crammed multiple full-sentence `*action.*`
- * beats and spoken lines into a single wall-of-text paragraph with zero
- * newlines, gently breaks it onto readable paragraphs at full-sentence action
- * boundaries without altering a single word of the stored text.
+ * (`\n\n`). For assistant replies, also treats single newline breaks between
+ * beats as distinct paragraphs and gently breaks single-line walls of
+ * `*action.*` + dialogue into readable paragraphs without altering a single
+ * word of the stored text.
  */
 export function splitDisplayParagraphs(text: string, isAssistant = false): string[] {
   const normalized = (text || "").replace(/\r\n/g, "\n");
@@ -203,28 +227,16 @@ export function splitDisplayParagraphs(text: string, isAssistant = false): strin
   if (/\n\s*\n/.test(normalized)) {
     return normalized.split(/\n\s*\n/).filter((p) => p.length > 0);
   }
-  if (!isAssistant || normalized.includes("\n") || normalized.length < 100 || !normalized.includes("*")) {
-    return [normalized];
-  }
-  // Only split around full-sentence *action.* beats (at least 18 chars ending in
-  // sentence punctuation inside *...*), never short inline beats like `*nods* Hi`.
-  const fullActionRe = /\*[^*\n]{18,}[.!?…]\*/g;
-  const matches = [...normalized.matchAll(fullActionRe)];
-  if (matches.length === 0) return [normalized];
+  if (!isAssistant) return [normalized];
 
-  const parts: string[] = [];
-  let cursor = 0;
-  for (const m of matches) {
-    const start = m.index ?? 0;
-    const end = start + m[0].length;
-    const before = normalized.slice(cursor, start).trim();
-    if (before) parts.push(before);
-    parts.push(m[0].trim());
-    cursor = end;
+  if (normalized.includes("\n")) {
+    const lines = normalized.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
+    if (lines.length >= 2) {
+      return lines.flatMap((line) => splitActionBlock(line));
+    }
   }
-  const tail = normalized.slice(cursor).trim();
-  if (tail) parts.push(tail);
-  return parts.length >= 2 ? parts : [normalized];
+
+  return splitActionBlock(normalized);
 }
 
 /**

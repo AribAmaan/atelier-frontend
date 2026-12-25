@@ -14,19 +14,32 @@ import {
   type MembershipTierId,
 } from "@/lib/premium";
 import { subscribeMembership } from "@/lib/razorpay";
-import { useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { useEffect, useState } from "react";
 
 export default function PlusPage() {
   const [cycle, setCycle] = useState<BillingCycle>("monthly");
   const [subscribingId, setSubscribingId] = useState<MembershipTierId | null>(null);
   const [subscribeError, setSubscribeError] = useState("");
+  const [currentTier, setCurrentTier] = useState<MembershipTierId>("free");
+
+  useEffect(() => {
+    apiFetch("/api/billing/me")
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((d: { membershipTier?: string } | null) => {
+        if (d?.membershipTier === "plus") setCurrentTier("plus");
+      })
+      .catch(() => {});
+  }, []);
 
   async function onSubscribe(tier: Exclude<MembershipTierId, "free">) {
     setSubscribeError("");
     setSubscribingId(tier);
     try {
       const result = await subscribeMembership(tier, cycle);
-      if (!result.ok && result.reason === "error") {
+      if (result.ok) {
+        setCurrentTier("plus");
+      } else if (result.reason === "error") {
         setSubscribeError(result.error);
       }
     } catch (err) {
@@ -113,13 +126,21 @@ export default function PlusPage() {
                       </li>
                     ))}
                   </ul>
-                  {tier.id === "free" ? (
+                  {tier.id === currentTier ? (
                     <button
                       type="button"
                       disabled
                       className="w-full py-2.5 rounded-full bg-white/5 border border-white/10 text-sm text-parchment/50"
                     >
                       Current plan
+                    </button>
+                  ) : tier.id === "free" ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full py-2.5 rounded-full bg-white/5 border border-white/10 text-sm text-parchment/40"
+                    >
+                      Included
                     </button>
                   ) : (
                     <PremiumActionButton

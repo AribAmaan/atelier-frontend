@@ -7,7 +7,7 @@ import { apiFetch, resolveMediaUrl } from "@/lib/api";
 import RequireAuth from "@/components/RequireAuth";
 import AppShell from "@/components/AppShell";
 import { PremiumLockBadge } from "@/components/PremiumActionButton";
-import { clearAuthCache } from "@/lib/authCache";
+import { clearAuthCache, setCachedUser } from "@/lib/authCache";
 import { clearAuthToken } from "@/lib/authToken";
 
 type UserProfile = {
@@ -57,6 +57,8 @@ export default function MePage() {
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [settingSaving, setSettingSaving] = useState<string | null>(null);
   const [settingMsg, setSettingMsg] = useState<string | null>(null);
+  const [membershipTier, setMembershipTier] = useState<"free" | "plus">("free");
+  const [membershipRenewsAt, setMembershipRenewsAt] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -79,6 +81,14 @@ export default function MePage() {
       .catch(() => {
         setSaveMsg("Couldn't load profile right now. Try refreshing.");
       });
+    apiFetch("/api/billing/me")
+      .then((r) => (r.ok ? r.json().catch(() => null) : null))
+      .then((b: { membershipTier?: string; membershipRenewsAt?: string | null } | null) => {
+        if (!b) return;
+        setMembershipTier(b.membershipTier === "plus" ? "plus" : "free");
+        setMembershipRenewsAt(typeof b.membershipRenewsAt === "string" ? b.membershipRenewsAt : null);
+      })
+      .catch(() => {});
   }, []);
 
   async function logout() {
@@ -140,6 +150,7 @@ export default function MePage() {
       setSaveMsg("Profile saved.");
       if (data.user) {
         setProfile(data.user);
+        setCachedUser({ id: data.user.id, email: data.user.email, displayName: data.user.displayName });
         if (data.user.displayName) setName(data.user.displayName);
         setUsername(data.user.username ?? "");
         setPersonaName(data.user.personaName ?? "");
@@ -238,8 +249,8 @@ export default function MePage() {
               <p className="text-xs text-parchment/45 mt-2">0 followers · 0 interactions</p>
               <div className="mt-3 inline-flex items-center gap-2 rounded-xl border border-gold/30 bg-gold/10 px-3 py-1.5">
                 <span aria-hidden className="text-gold">♛</span>
-                <span className="text-xs text-parchment/80">Free</span>
-                <PremiumLockBadge />
+                <span className="text-xs text-parchment/80">{membershipTier === "plus" ? "Rolichat+" : "Free"}</span>
+                {membershipTier !== "plus" && <PremiumLockBadge />}
               </div>
             </div>
             <div className="flex flex-col items-end gap-2 shrink-0">
@@ -383,11 +394,24 @@ export default function MePage() {
                   <div className="flex items-center gap-3">
                     <span className="text-gold text-lg">✦</span>
                     <div>
-                      <p className="text-sm font-medium text-parchment/80">Free plan <span className="text-[10px] border border-gold/30 bg-gold/10 text-gold px-1.5 py-0.5 rounded-full ml-1">FREE</span></p>
-                      <p className="text-xs text-parchment/40">No active subscription</p>
+                      <p className="text-sm font-medium text-parchment/80">
+                        {membershipTier === "plus" ? "Rolichat+ plan" : "Free plan"}{" "}
+                        <span className="text-[10px] border border-gold/30 bg-gold/10 text-gold px-1.5 py-0.5 rounded-full ml-1">
+                          {membershipTier === "plus" ? "PLUS" : "FREE"}
+                        </span>
+                      </p>
+                      <p className="text-xs text-parchment/40">
+                        {membershipTier === "plus"
+                          ? membershipRenewsAt
+                            ? `Active until ${new Date(membershipRenewsAt).toLocaleDateString()}`
+                            : "Active subscription"
+                          : "No active subscription"}
+                      </p>
                     </div>
                   </div>
-                  <Link href="/plus" className="text-xs text-gold hover:text-gold/80 transition-colors">Upgrade &rsaquo;</Link>
+                  <Link href="/plus" className="text-xs text-gold hover:text-gold/80 transition-colors">
+                    {membershipTier === "plus" ? "Manage ›" : "Upgrade ›"}
+                  </Link>
                 </div>
 
                 {/* Highlights */}

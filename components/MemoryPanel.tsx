@@ -500,7 +500,7 @@ export default function MemoryPanel({
                     </p>
                   </div>
                   <span className="rp-memory-count" aria-hidden="true">
-                    {summary.length} / 4000
+                    {summary.length} / 8000
                   </span>
                 </div>
                 {totalMessages > 0 && (
@@ -522,7 +522,7 @@ export default function MemoryPanel({
                   onChange={(e) => setSummary(e.target.value)}
                   onKeyDown={onSummaryKeyDown}
                   rows={5}
-                  maxLength={4000}
+                  maxLength={8000}
                   placeholder={`Nothing summarized yet. Add anything ${characterName} should always remember…`}
                   className="rp-memory-textarea"
                   disabled={busy}

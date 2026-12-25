@@ -38,10 +38,13 @@ export default function AvatarGenerateModal({
 
   useEffect(() => {
     if (open) {
-      setPreview(currentAvatarUrl);
       setError("");
       setPrompt("");
     }
+  }, [open]);
+
+  useEffect(() => {
+    if (open) setPreview(currentAvatarUrl);
   }, [open, currentAvatarUrl]);
 
   useEffect(() => {
@@ -164,7 +167,7 @@ export default function AvatarGenerateModal({
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           rows={2}
-          maxLength={4000}
+          maxLength={2000}
           disabled={busy}
           placeholder={
             isExplicit

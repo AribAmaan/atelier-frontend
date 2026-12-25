@@ -32,7 +32,8 @@ function LoginForm() {
   function goToNext() {
     clearAuthCache();
     const next = searchParams.get("next");
-    router.push(next && next.startsWith("/") ? next : "/explore");
+    const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/explore";
+    router.push(safeNext);
     router.refresh();
   }
 

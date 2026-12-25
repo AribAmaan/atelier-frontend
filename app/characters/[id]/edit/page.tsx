@@ -29,6 +29,21 @@ type Character = {
 
 const EMOJI_CHOICES = ["🌸", "🦊", "🌙", "⚔️", "🕯️", "🐉", "☕", "🌊"];
 
+function formatTagsForInput(raw?: string | null): string {
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === "[]") return "";
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((t): t is string => typeof t === "string" && t.trim().length > 0).join(", ");
+    }
+  } catch {
+    // Already comma-separated text.
+  }
+  return trimmed;
+}
+
 export default function EditCharacterPage() {
   const { id } = useParams<{ id: string }>();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -49,7 +64,7 @@ export default function EditCharacterPage() {
   const [avatarPrompt, setAvatarPrompt] = useState("");
   const [scenePromptTemplate, setScenePromptTemplate] = useState("");
   const [examples, setExamples] = useState("[]");
-  const [tags, setTags] = useState("[]");
+  const [tags, setTags] = useState("");
 
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -82,7 +97,7 @@ export default function EditCharacterPage() {
         setAvatarPrompt(c.avatarPrompt ?? "");
         setScenePromptTemplate(c.scenePromptTemplate ?? "");
         setExamples(c.examples ?? "[]");
-        setTags(c.tags ?? "[]");
+        setTags(formatTagsForInput(c.tags));
       })
       .catch(() => setNotFound(true));
   }, [id]);
@@ -307,7 +322,7 @@ export default function EditCharacterPage() {
                 value={imagePrompt}
                 onChange={(e) => setImagePrompt(e.target.value)}
                 rows={2}
-                maxLength={4000}
+                maxLength={2000}
                 placeholder={
                   isExplicit
                     ? "Describe the portrait you want — mature or suggestive styling is fine for explicit characters."
@@ -424,7 +439,7 @@ export default function EditCharacterPage() {
                 value={bgPrompt}
                 onChange={(e) => setBgPrompt(e.target.value)}
                 rows={2}
-                maxLength={4000}
+                maxLength={2000}
                 className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 text-sm focus-ring"
                 placeholder="Override the default prompt, or leave blank to auto-generate from the character profile."
               />
