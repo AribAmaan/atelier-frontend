@@ -191,6 +191,43 @@ function pushNarrationRun(out: ProseSegment[], raw: string, styleAsAction: boole
 }
 
 /**
+ * Split a chat message into display paragraphs. Respects explicit blank lines
+ * (`\n\n`). If an assistant reply crammed multiple full-sentence `*action.*`
+ * beats and spoken lines into a single wall-of-text paragraph with zero
+ * newlines, gently breaks it onto readable paragraphs at full-sentence action
+ * boundaries without altering a single word of the stored text.
+ */
+export function splitDisplayParagraphs(text: string, isAssistant = false): string[] {
+  const normalized = (text || "").replace(/\r\n/g, "\n");
+  if (!normalized) return [""];
+  if (/\n\s*\n/.test(normalized)) {
+    return normalized.split(/\n\s*\n/).filter((p) => p.length > 0);
+  }
+  if (!isAssistant || normalized.includes("\n") || normalized.length < 100 || !normalized.includes("*")) {
+    return [normalized];
+  }
+  // Only split around full-sentence *action.* beats (at least 18 chars ending in
+  // sentence punctuation inside *...*), never short inline beats like `*nods* Hi`.
+  const fullActionRe = /\*[^*\n]{18,}[.!?…]\*/g;
+  const matches = [...normalized.matchAll(fullActionRe)];
+  if (matches.length === 0) return [normalized];
+
+  const parts: string[] = [];
+  let cursor = 0;
+  for (const m of matches) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const before = normalized.slice(cursor, start).trim();
+    if (before) parts.push(before);
+    parts.push(m[0].trim());
+    cursor = end;
+  }
+  const tail = normalized.slice(cursor).trim();
+  if (tail) parts.push(tail);
+  return parts.length >= 2 ? parts : [normalized];
+}
+
+/**
  * Parse a single line of chat prose into styled segments:
  * `code`, **bold**, *action*, ((OOC)), "straight" / “curly” dialogue.
  * Also inserts a clean visual separator when an *action* beat is glued directly

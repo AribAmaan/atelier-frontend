@@ -32,6 +32,7 @@ import {
   messagePinExcerpt,
   parseProseLine,
   prependOlderMessagesPage,
+  splitDisplayParagraphs,
   usesNovelNarrationFormat,
   variantCountOf,
   wrapComposerSelection,
@@ -214,16 +215,33 @@ function formatTime(iso?: string) {
 
 function renderMessageContent(text: string, isAssistant = false): ReactNode {
   const novelNarration = isAssistant && usesNovelNarrationFormat(text);
-  const lines = text.split("\n");
-  return lines.map((line, li) => (
-    <span key={li}>
-      {renderInline(line, novelNarration)}
-      {li < lines.length - 1 && <br />}
-    </span>
-  ));
+  const hasAsteriskActions = isAssistant && /\*[^*\n]+\*/.test(text);
+  const paragraphs = splitDisplayParagraphs(text, isAssistant);
+  if (paragraphs.length <= 1) {
+    const lines = paragraphs[0].split("\n");
+    return lines.map((line, li) => (
+      <span key={li}>
+        {renderInline(line, novelNarration, hasAsteriskActions)}
+        {li < lines.length - 1 && <br />}
+      </span>
+    ));
+  }
+  return paragraphs.map((para, pi) => {
+    const lines = para.split("\n");
+    return (
+      <p key={pi} className="rp-prose-p">
+        {lines.map((line, li) => (
+          <span key={li}>
+            {renderInline(line, novelNarration, hasAsteriskActions)}
+            {li < lines.length - 1 && <br />}
+          </span>
+        ))}
+      </p>
+    );
+  });
 }
 
-function renderInline(line: string, novelNarration = false): ReactNode[] {
+function renderInline(line: string, novelNarration = false, highlightUnquotedSpeech = false): ReactNode[] {
   return parseProseLine(line, novelNarration).map((seg, idx) => {
     if (seg.kind === "code") {
       return (
@@ -242,6 +260,9 @@ function renderInline(line: string, novelNarration = false): ReactNode[] {
       return <span key={idx} className="rp-prose-ooc">{seg.text}</span>;
     }
     if (seg.kind === "dialogue") {
+      return <span key={idx} className="rp-prose-dialogue">{seg.text}</span>;
+    }
+    if (highlightUnquotedSpeech && seg.text.trim()) {
       return <span key={idx} className="rp-prose-dialogue">{seg.text}</span>;
     }
     return seg.text;
