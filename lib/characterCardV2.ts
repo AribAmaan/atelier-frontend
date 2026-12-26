@@ -114,6 +114,13 @@ export function isTavernCardPayload(raw: unknown): boolean {
   return typeof obj.first_mes === "string" || typeof obj.mes_example === "string";
 }
 
+function replaceTavernPlaceholders(text: string, charName: string): string {
+  if (!text) return "";
+  return text
+    .replace(/\{\{\s*char\s*\}\}/gi, charName || "Character")
+    .replace(/\{\{\s*user\s*\}\}/gi, "you");
+}
+
 function parseMesExample(raw: string, charName: string): string | undefined {
   const text = (raw || "").trim();
   if (!text) return undefined;
@@ -127,13 +134,13 @@ function parseMesExample(raw: string, charName: string): string | undefined {
       if (!trimmed) continue;
       const userMatch = /^(?:\{\{user\}\}|user|you)\s*:\s*(.+)$/i.exec(trimmed);
       if (userMatch) {
-        pendingUser = userMatch[1].trim().slice(0, 400);
+        pendingUser = replaceTavernPlaceholders(userMatch[1].trim(), charName).slice(0, 400);
         continue;
       }
       const charRe = new RegExp(`^(?:\\{\\{char\\}\\}|char|${charName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\s*:\\s*(.+)$`, "i");
       const charMatch = charRe.exec(trimmed);
       if (charMatch) {
-        turns.push({ user: pendingUser, character: charMatch[1].trim().slice(0, 400) });
+        turns.push({ user: pendingUser, character: replaceTavernPlaceholders(charMatch[1].trim(), charName).slice(0, 400) });
         pendingUser = "";
         if (turns.length >= 8) break;
       }
@@ -191,17 +198,17 @@ export function convertTavernCardToAtelier(raw: unknown): ParsedV2Card {
   const data = (root.data && typeof root.data === "object" ? root.data : root) as Record<string, unknown>;
 
   const name = typeof data.name === "string" ? data.name.trim().slice(0, 191) : "";
-  const description = typeof data.description === "string" ? data.description.trim() : "";
-  const scenario = typeof data.scenario === "string" ? data.scenario.trim() : "";
-  const rawPersonality = typeof data.personality === "string" ? data.personality.trim() : "";
-  const firstMes = typeof data.first_mes === "string" ? data.first_mes.trim() : "";
-  const creatorNotes = typeof data.creator_notes === "string" ? data.creator_notes.trim() : "";
-  const systemPrompt = typeof data.system_prompt === "string" ? data.system_prompt.trim() : "";
+  const description = replaceTavernPlaceholders(typeof data.description === "string" ? data.description.trim() : "", name);
+  const scenario = replaceTavernPlaceholders(typeof data.scenario === "string" ? data.scenario.trim() : "", name);
+  const rawPersonality = replaceTavernPlaceholders(typeof data.personality === "string" ? data.personality.trim() : "", name);
+  const firstMes = replaceTavernPlaceholders(typeof data.first_mes === "string" ? data.first_mes.trim() : "", name);
+  const creatorNotes = replaceTavernPlaceholders(typeof data.creator_notes === "string" ? data.creator_notes.trim() : "", name);
+  const systemPrompt = replaceTavernPlaceholders(typeof data.system_prompt === "string" ? data.system_prompt.trim() : "", name);
 
-  const personality = (rawPersonality || description.slice(0, 600) || `${name || "Character"} with a distinct voice.`).slice(0, 1200);
+  const personality = (rawPersonality || description.slice(0, 800) || `${name || "Character"} with a distinct voice.`).slice(0, 4000);
   const backstoryParts = [description, scenario ? `Scenario: ${scenario}` : ""].filter(Boolean);
-  const backstory = (backstoryParts.join("\n\n") || personality).slice(0, 1200);
-  const greeting = (firstMes || `*${name || "They"} glance up as you arrive.* "Hey there."`).slice(0, 1200);
+  const backstory = (backstoryParts.join("\n\n") || personality).slice(0, 4000);
+  const greeting = (firstMes || `*${name || "They"} glance up as you arrive.* "Hey there."`).slice(0, 4000);
 
   const rawTagline = creatorNotes.split(/\r?\n/)[0]?.trim() || description.split(/[.!?\n]/)[0]?.trim() || "";
   const tagline = rawTagline.slice(0, 160);
@@ -212,11 +219,17 @@ export function convertTavernCardToAtelier(raw: unknown): ParsedV2Card {
   const isExplicit = tagList.some((t) => NSFW_TAG_RE.test(t)) || NSFW_TAG_RE.test(creatorNotes);
 
   const alternateGreetings = Array.isArray(data.alternate_greetings)
-    ? data.alternate_greetings.filter((g): g is string => typeof g === "string" && g.trim().length > 0).map((g) => g.trim().slice(0, 2000)).slice(0, 10)
+    ? data.alternate_greetings
+        .filter((g): g is string => typeof g === "string" && g.trim().length > 0)
+        .map((g) => replaceTavernPlaceholders(g.trim(), name).slice(0, 2000))
+        .slice(0, 10)
     : [];
 
   const examples = typeof data.mes_example === "string" ? parseMesExample(data.mes_example, name || "Character") : undefined;
-  const loreEntries = extractCharacterBook(data.character_book);
+  const loreEntries = extractCharacterBook(data.character_book).map((e) => ({
+    ...e,
+    content: replaceTavernPlaceholders(e.content, name).slice(0, 2000),
+  }));
 
   return {
     name,

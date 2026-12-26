@@ -107,6 +107,11 @@ export default function MemoryPanel({
   const [newLoreScope, setNewLoreScope] = useState<PinScope>("global");
   const [addingLore, setAddingLore] = useState(false);
   const [busyLoreId, setBusyLoreId] = useState<string | null>(null);
+  const [editingLoreId, setEditingLoreId] = useState<string | null>(null);
+  const [editLoreTitle, setEditLoreTitle] = useState("");
+  const [editLoreKeywords, setEditLoreKeywords] = useState("");
+  const [editLoreContent, setEditLoreContent] = useState("");
+  const [editLoreAlways, setEditLoreAlways] = useState(false);
 
   const loadSeqRef = useRef(0);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -168,6 +173,10 @@ export default function MemoryPanel({
   async function onAddLore(e: FormEvent) {
     e.preventDefault();
     if (!newLoreTitle.trim() || !newLoreContent.trim() || addingLore) return;
+    if (!newLoreAlways && !newLoreKeywords.trim()) {
+      setLoreError("Add at least one trigger keyword, or mark the entry as Always Active.");
+      return;
+    }
     setAddingLore(true);
     setLoreError("");
     try {
@@ -199,6 +208,51 @@ export default function MemoryPanel({
       setLoreError("Couldn't reach the server.");
     } finally {
       setAddingLore(false);
+    }
+  }
+
+  function startEditLore(entry: LoreEntry) {
+    setEditingLoreId(entry.id);
+    setEditLoreTitle(entry.title);
+    setEditLoreKeywords(entry.keywords);
+    setEditLoreContent(entry.content);
+    setEditLoreAlways(entry.alwaysActive);
+    setLoreError("");
+  }
+
+  async function saveEditLore(entryId: string) {
+    if (!editLoreTitle.trim() || !editLoreContent.trim() || busyLoreId) return;
+    if (!editLoreAlways && !editLoreKeywords.trim()) {
+      setLoreError("Add at least one trigger keyword, or mark the entry as Always Active.");
+      return;
+    }
+    setBusyLoreId(entryId);
+    setLoreError("");
+    try {
+      const res = await apiFetch(`/api/chat/${characterId}/lore/${entryId}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: editLoreTitle.trim(),
+          keywords: editLoreKeywords.trim(),
+          content: editLoreContent.trim(),
+          alwaysActive: editLoreAlways,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoreError(data.error || "Couldn't update lore entry.");
+        return;
+      }
+      if (data.entry) {
+        setLoreEntries((prev) => prev.map((e) => (e.id === entryId ? (data.entry as LoreEntry) : e)));
+      }
+      setEditingLoreId(null);
+      flashNotice("Lore entry updated.");
+      onChanged?.();
+    } catch {
+      setLoreError("Couldn't update lore entry.");
+    } finally {
+      setBusyLoreId(null);
     }
   }
 
@@ -719,44 +773,109 @@ export default function MemoryPanel({
                           : "border-white/5 bg-white/[0.02] opacity-55"
                       }`}
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="text-xs font-semibold text-parchment">{entry.title}</span>
-                            {entry.alwaysActive ? (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-gold/20 text-gold">Always active</span>
-                            ) : (
-                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-parchment/70">
-                                Keys: {entry.keywords || "none"}
-                              </span>
-                            )}
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-parchment/50">
-                              {entry.conversationId ? "This story" : "All stories"}
-                            </span>
+                      {editingLoreId === entry.id ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              maxLength={120}
+                              value={editLoreTitle}
+                              onChange={(e) => setEditLoreTitle(e.target.value)}
+                              placeholder="Entry title"
+                              className="rounded-lg bg-plum-deep/70 border border-white/15 px-2.5 py-1.5 text-xs text-parchment focus-ring"
+                            />
+                            <input
+                              maxLength={500}
+                              value={editLoreKeywords}
+                              onChange={(e) => setEditLoreKeywords(e.target.value)}
+                              disabled={editLoreAlways}
+                              placeholder="Keywords (comma-separated)"
+                              className="rounded-lg bg-plum-deep/70 border border-white/15 px-2.5 py-1.5 text-xs text-parchment focus-ring disabled:opacity-50"
+                            />
                           </div>
-                          <p className="text-xs text-parchment/75 mt-1.5 whitespace-pre-wrap">{entry.content}</p>
+                          <textarea
+                            rows={3}
+                            maxLength={2000}
+                            value={editLoreContent}
+                            onChange={(e) => setEditLoreContent(e.target.value)}
+                            className="w-full rounded-lg bg-plum-deep/70 border border-white/15 px-2.5 py-1.5 text-xs text-parchment focus-ring"
+                          />
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="flex items-center gap-1.5 text-xs text-parchment/70 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={editLoreAlways}
+                                onChange={(e) => setEditLoreAlways(e.target.checked)}
+                              />
+                              Always active
+                            </label>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingLoreId(null)}
+                                className="text-xs px-3 py-1 rounded-full text-parchment/60 hover:text-parchment"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void saveEditLore(entry.id)}
+                                disabled={busyLoreId === entry.id || !editLoreTitle.trim() || !editLoreContent.trim()}
+                                className="text-xs px-3.5 py-1 rounded-full bg-gold text-ink font-medium disabled:opacity-50"
+                              >
+                                {busyLoreId === entry.id ? "Saving…" : "Save"}
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => void onToggleLore(entry)}
-                            disabled={busyLoreId === entry.id}
-                            className="text-[11px] px-2 py-1 rounded-full border border-white/15 text-parchment/70 hover:border-gold/40"
-                            title={entry.enabled ? "Pause entry" : "Enable entry"}
-                          >
-                            {entry.enabled ? "On" : "Off"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteLore(entry)}
-                            disabled={busyLoreId === entry.id}
-                            className="rp-story-icon rp-story-delete"
-                            title="Delete lore entry"
-                          >
-                            🗑
-                          </button>
+                      ) : (
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="text-xs font-semibold text-parchment">{entry.title}</span>
+                              {entry.alwaysActive ? (
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-gold/20 text-gold">Always active</span>
+                              ) : (
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-parchment/70">
+                                  Keys: {entry.keywords || "none"}
+                                </span>
+                              )}
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-parchment/50">
+                                {entry.conversationId ? "This story" : "All stories"}
+                              </span>
+                            </div>
+                            <p className="text-xs text-parchment/75 mt-1.5 whitespace-pre-wrap">{entry.content}</p>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => startEditLore(entry)}
+                              disabled={busyLoreId === entry.id}
+                              className="rp-story-icon"
+                              title="Edit lore entry"
+                            >
+                              ✎
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onToggleLore(entry)}
+                              disabled={busyLoreId === entry.id}
+                              className="text-[11px] px-2 py-1 rounded-full border border-white/15 text-parchment/70 hover:border-gold/40"
+                              title={entry.enabled ? "Pause entry" : "Enable entry"}
+                            >
+                              {entry.enabled ? "On" : "Off"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteLore(entry)}
+                              disabled={busyLoreId === entry.id}
+                              className="rp-story-icon rp-story-delete"
+                              title="Delete lore entry"
+                            >
+                              🗑
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -1083,27 +1202,38 @@ export default function MemoryPanel({
         </div>
 
         <div className="rp-memory-actions">
-          <button
-            type="button"
-            onClick={() => setConfirmForgetOpen(true)}
-            disabled={loading || busy || !canForget}
-            className="rp-memory-forget"
-          >
-            🗑 {conversationId ? "Forget this story's memory" : "Forget memory"}
-          </button>
-          <div className="rp-memory-footer-buttons">
-            <button type="button" onClick={onClose} disabled={busy} className="rp-memory-close">
-              Close
-            </button>
-            <button
-              type="button"
-              onClick={saveSummary}
-              disabled={loading || busy || !dirty}
-              className="rp-memory-save"
-            >
-              {savingSummary ? "Saving…" : dirty ? "Save summary" : "Saved ✓"}
-            </button>
-          </div>
+          {activeTab === "memory" ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setConfirmForgetOpen(true)}
+                disabled={loading || busy || !canForget}
+                className="rp-memory-forget"
+              >
+                🗑 {conversationId ? "Forget this story's memory" : "Forget memory"}
+              </button>
+              <div className="rp-memory-footer-buttons">
+                <button type="button" onClick={onClose} disabled={busy} className="rp-memory-close">
+                  Close
+                </button>
+                <button
+                  type="button"
+                  onClick={saveSummary}
+                  disabled={loading || busy || !dirty}
+                  className="rp-memory-save"
+                >
+                  {savingSummary ? "Saving…" : dirty ? "Save summary" : "Saved ✓"}
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="w-full flex items-center justify-between gap-2">
+              <span className="text-xs text-parchment/50">Lore changes save immediately.</span>
+              <button type="button" onClick={onClose} className="rp-memory-close">
+                Done
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

@@ -966,13 +966,34 @@ export default function ChatPage() {
     };
   }, []);
 
-  // Keep activePersonaId synced with the currently open story's persona binding.
+  // Keep activePersonaId synced with the currently open story's persona binding,
+  // and hydrate the persona's name cleanly after reload so the toolbar shows it.
   useEffect(() => {
     const activeConv = conversations.find((c) => c.id === conversationId);
     const boundId = activeConv?.personaId ?? null;
     setActivePersonaId(boundId);
-    if (!boundId) setActivePersona(null);
-  }, [conversationId, conversations]);
+    if (!boundId) {
+      setActivePersona(null);
+      return;
+    }
+    if (activePersona?.id === boundId) return;
+    let cancelled = false;
+    apiFetch("/api/auth/personas")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !Array.isArray(data?.personas)) return;
+        const found = (data.personas as SavedPersona[]).find((p) => p.id === boundId) ?? null;
+        setActivePersona(found);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [conversationId, conversations, activePersona?.id]);
+
+  // Reset per-character transient UI state whenever the character changes.
+  useEffect(() => {
+    setGreetingIndex(0);
+    setSceneImages({});
+  }, [characterId]);
 
   const greetingChoices = useMemo(() => {
     if (!character) return [];
@@ -1147,19 +1168,31 @@ export default function ChatPage() {
     }
   }
 
-  function exportV2Card() {
+  async function exportV2Card() {
     if (!character) return;
-    const json = buildV2CharacterCardJson({
-      name: character.name,
-      tagline: character.tagline,
-      personality: character.personality || "",
-      backstory: character.backstory || "",
-      greeting: character.greeting,
-      alternateGreetings: character.alternateGreetings,
-      examples: character.examples,
-      tags: character.tags,
-      roleplayNotes: character.roleplayNotes,
-    });
+    let loreEntries: { title: string; keywords: string; content: string; alwaysActive?: boolean; priority?: number }[] = [];
+    try {
+      const qs = conversationIdRef.current ? `?conversationId=${encodeURIComponent(conversationIdRef.current)}` : "";
+      const res = await apiFetch(`/api/chat/${characterId}/lore${qs}`);
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (Array.isArray(data.entries)) loreEntries = data.entries;
+      }
+    } catch { /* export character card even if lore fetch fails */ }
+    const json = buildV2CharacterCardJson(
+      {
+        name: character.name,
+        tagline: character.tagline,
+        personality: character.personality || "",
+        backstory: character.backstory || "",
+        greeting: character.greeting,
+        alternateGreetings: character.alternateGreetings,
+        examples: character.examples,
+        tags: character.tags,
+        roleplayNotes: character.roleplayNotes,
+      },
+      loreEntries
+    );
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1168,15 +1201,23 @@ export default function ChatPage() {
     a.download = `${slug}.v2.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    showToast(`Exported ${character.name} as a V2 Character Card.`);
+    showToast(
+      loreEntries.length > 0
+        ? `Exported ${character.name} + ${loreEntries.length} lorebook entries as a V2 Card.`
+        : `Exported ${character.name} as a V2 Character Card.`
+    );
   }
 
   function buildStoryChatBody(payload: Record<string, unknown>, storyIdOverride?: string | null) {
     const activeStoryId = storyIdOverride === undefined ? conversationIdRef.current : storyIdOverride;
+    const pickedAltGreeting = messagesRef.current.length === 0 && greetingChoices.length > 1 && activeGreeting
+      ? activeGreeting
+      : undefined;
     return buildChatBody(roleplayPrefs, {
       ...payload,
       ...(activeStoryId ? { conversationId: activeStoryId } : {}),
       ...(activePersonaId ? { personaId: activePersonaId } : {}),
+      ...(pickedAltGreeting ? { activeGreeting: pickedAltGreeting } : {}),
       replyLength,
       story,
     });
@@ -1499,6 +1540,11 @@ export default function ChatPage() {
   async function onSend(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!input.trim() || sendingRef.current) return;
+    if (listening) {
+      try { speechRecRef.current?.stop(); } catch { /* ignore */ }
+      speechRecRef.current = null;
+      setListening(false);
+    }
     const userText = input.trim();
     updateDraft("");
     await sendMessage(userText);
@@ -1750,6 +1796,8 @@ export default function ChatPage() {
     setSearchOpen(false);
     setSearchText("");
     setSearchIndex(0);
+    setGreetingIndex(0);
+    setSceneImages({});
     lastActionRef.current = null;
     try {
       const { res, data } = await fetchChatData(nextStoryId);
@@ -3023,7 +3071,7 @@ export default function ChatPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={exportV2Card}
+                  onClick={() => void exportV2Card()}
                   className="scenario-action-btn"
                   title="Export character as V2 Card JSON (SillyTavern / JanitorAI compatible)"
                 >
