@@ -1,9 +1,12 @@
+import { convertTavernCardToAtelier, isTavernCardPayload, type ImportedLoreEntry } from "./characterCardV2";
+
 export type CharacterImportEntry = {
   name: string;
   tagline: string;
   personality: string;
   backstory: string;
   greeting: string;
+  alternateGreetings?: string[];
   avatarEmoji: string;
   accentColor: string;
   isExplicit: boolean;
@@ -11,6 +14,7 @@ export type CharacterImportEntry = {
   roleplayNotes?: string;
   examples?: string;
   tags?: string;
+  loreEntries?: ImportedLoreEntry[];
 };
 
 export type CharacterImportPreview = {
@@ -82,15 +86,41 @@ export function normalizeImportList(data: unknown): unknown[] {
   if (data && typeof data === "object") {
     const obj = data as Record<string, unknown>;
     if (Array.isArray(obj.characters)) return obj.characters;
+    if (isTavernCardPayload(obj)) return [obj];
     if (typeof obj.name === "string") return [obj];
   }
 
-  throw new Error("Expected a JSON array of characters, or an object with a characters array.");
+  throw new Error("Expected a JSON array of characters, a TavernAI/Chub V2/V3 card, or an object with a characters array.");
 }
 
 export function parseCharacterEntry(body: unknown, index: number): { entry?: CharacterImportEntry; error?: string } {
   if (typeof body !== "object" || body === null) {
     return { error: `Row ${index + 1}: must be an object.` };
+  }
+
+  if (isTavernCardPayload(body)) {
+    const converted = convertTavernCardToAtelier(body);
+    if (!converted.name) {
+      return { error: `Row ${index + 1}: V2/V3 character card is missing a name.` };
+    }
+    return {
+      entry: {
+        name: converted.name,
+        tagline: converted.tagline,
+        personality: converted.personality,
+        backstory: converted.backstory,
+        greeting: converted.greeting,
+        ...(converted.alternateGreetings?.length ? { alternateGreetings: converted.alternateGreetings } : {}),
+        avatarEmoji: "🌸",
+        accentColor: "#c9a227",
+        isExplicit: converted.isExplicit,
+        isPublic: false,
+        ...(converted.roleplayNotes ? { roleplayNotes: converted.roleplayNotes } : {}),
+        ...(converted.examples ? { examples: converted.examples } : {}),
+        ...(converted.tags ? { tags: converted.tags } : {}),
+        ...(converted.loreEntries?.length ? { loreEntries: converted.loreEntries } : {}),
+      },
+    };
   }
 
   const raw = body as Record<string, unknown>;

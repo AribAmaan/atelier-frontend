@@ -29,8 +29,9 @@ const REPORT_REASONS: { value: string; label: string }[] = [
 
 const TABS = [
   { id: "all", label: "Explore" },
-  { id: "trending", label: "Trending" },
-  { id: "saved", label: "♡ Saved" },
+  { id: "trending", label: "🔥 Trending" },
+  { id: "popular", label: "♥ Most Liked" },
+  { id: "saved", label: "★ Saved" },
   { id: "fantasy", label: "Fantasy" },
   { id: "premium", label: "Premium" },
   { id: "anime", label: "Anime" },
@@ -44,7 +45,7 @@ const TABS = [
 type TabId = (typeof TABS)[number]["id"];
 
 function matchesTab(c: ExploreCardCharacter, tab: TabId): boolean {
-  if (tab === "all" || tab === "saved") return true;
+  if (tab === "all" || tab === "saved" || tab === "popular") return true;
   if (tab === "fantasy") return inferTags(c, false).some(t => t.toLowerCase() === "fantasy");
   const tags = inferTags(c, false).map((t) => t.toLowerCase());
   if (tab === "trending") return true;
@@ -66,6 +67,7 @@ export default function ExplorePage() {
   const [tab, setTab] = useState<TabId>("all");
   const [query, setQuery] = useState("");
   const [remixingId, setRemixingId] = useState<string | null>(null);
+  const [likingId, setLikingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [reportTarget, setReportTarget] = useState<ExploreCardCharacter | null>(null);
   const [reportReason, setReportReason] = useState(REPORT_REASONS[0].value);
@@ -108,6 +110,26 @@ export default function ExplorePage() {
     if (!writeLocal(`rolichat:saved:${userId}`, next)) setError("Saved for this visit. Browser storage is unavailable.");
   }
 
+  async function toggleLike(id: string) {
+    if (!userId || likingId) return;
+    setLikingId(id);
+    try {
+      const res = await apiFetch(`/api/characters/${id}/like`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && typeof data.liked === "boolean" && typeof data.likeCount === "number") {
+        setCharacters((prev) =>
+          prev
+            ? prev.map((c) => (c.id === id ? { ...c, likedByMe: data.liked, likeCount: data.likeCount } : c))
+            : prev
+        );
+      }
+    } catch {
+      // ignore transient network errors
+    } finally {
+      setLikingId(null);
+    }
+  }
+
   function applyNsfwMode(next: boolean) {
     setNsfwEnabled(next);
     if (!saveExploreNsfwPreference(userId, next)) {
@@ -148,9 +170,14 @@ export default function ExplorePage() {
     let list = characters.filter((c) => matchesTab(c, tab) && (tab !== "saved" || saved.includes(c.id)));
     if (tab === "trending") {
       // trendScore comes from the backend: recent (7-day) message activity
-      // weighted highest, remix count next, mild recency decay. See
-      // GET /api/characters/discover.
+      // weighted highest, remix/like/chat counts next, mild recency decay.
       list = [...list].sort((a, b) => (b.trendScore ?? 0) - (a.trendScore ?? 0));
+    } else if (tab === "popular") {
+      list = [...list].sort(
+        (a, b) =>
+          ((b.likeCount ?? 0) * 3 + (b.chatCount ?? 0) + (b.remixCount ?? 0) * 4) -
+          ((a.likeCount ?? 0) * 3 + (a.chatCount ?? 0) + (a.remixCount ?? 0) * 4)
+      );
     }
     if (q) {
       list = list.filter(
@@ -308,6 +335,8 @@ export default function ExplorePage() {
                     disabled={Boolean(remixingId)}
                     saved={saved.includes(c.id)}
                     onSave={() => toggleSaved(c.id)}
+                    onLike={() => void toggleLike(c.id)}
+                    liking={likingId === c.id}
                     onReport={() => {
                       setReportTarget(c);
                       setReportReason(REPORT_REASONS[0].value);

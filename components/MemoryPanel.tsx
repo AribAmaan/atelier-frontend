@@ -24,6 +24,18 @@ type MemoryPanelProps = {
 };
 
 type PinScope = "story" | "global";
+type MemoryPanelTab = "memory" | "lore";
+
+type LoreEntry = {
+  id: string;
+  title: string;
+  keywords: string;
+  content: string;
+  enabled: boolean;
+  alwaysActive: boolean;
+  priority: number;
+  conversationId: string | null;
+};
 
 function categoryValue(raw: string | undefined | null): string {
   const clean = (raw ?? "").trim().toLowerCase();
@@ -83,6 +95,19 @@ export default function MemoryPanel({
   const [savingPinId, setSavingPinId] = useState<string | null>(null);
   const [deletingPinId, setDeletingPinId] = useState<string | null>(null);
 
+  // World Info / Lorebook state
+  const [activeTab, setActiveTab] = useState<MemoryPanelTab>("memory");
+  const [loreEntries, setLoreEntries] = useState<LoreEntry[]>([]);
+  const [loreLoading, setLoreLoading] = useState(false);
+  const [loreError, setLoreError] = useState("");
+  const [newLoreTitle, setNewLoreTitle] = useState("");
+  const [newLoreKeywords, setNewLoreKeywords] = useState("");
+  const [newLoreContent, setNewLoreContent] = useState("");
+  const [newLoreAlways, setNewLoreAlways] = useState(false);
+  const [newLoreScope, setNewLoreScope] = useState<PinScope>("global");
+  const [addingLore, setAddingLore] = useState(false);
+  const [busyLoreId, setBusyLoreId] = useState<string | null>(null);
+
   const loadSeqRef = useRef(0);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -121,6 +146,99 @@ export default function MemoryPanel({
     [characterId, conversationId]
   );
 
+  const loadLore = useCallback(async () => {
+    setLoreLoading(true);
+    setLoreError("");
+    try {
+      const qs = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : "";
+      const res = await apiFetch(`/api/chat/${characterId}/lore${qs}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoreError(data.error || "Couldn't load lorebook.");
+        return;
+      }
+      setLoreEntries(Array.isArray(data.entries) ? (data.entries as LoreEntry[]) : []);
+    } catch {
+      setLoreError("Couldn't reach the server.");
+    } finally {
+      setLoreLoading(false);
+    }
+  }, [characterId, conversationId]);
+
+  async function onAddLore(e: FormEvent) {
+    e.preventDefault();
+    if (!newLoreTitle.trim() || !newLoreContent.trim() || addingLore) return;
+    setAddingLore(true);
+    setLoreError("");
+    try {
+      const res = await apiFetch(`/api/chat/${characterId}/lore`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: newLoreTitle.trim(),
+          keywords: newLoreKeywords.trim(),
+          content: newLoreContent.trim(),
+          alwaysActive: newLoreAlways,
+          ...(newLoreScope === "story" && conversationId ? { conversationId } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setLoreError(data.error || "Couldn't save lore entry.");
+        return;
+      }
+      if (data.entry) {
+        setLoreEntries((prev) => [data.entry as LoreEntry, ...prev]);
+      }
+      setNewLoreTitle("");
+      setNewLoreKeywords("");
+      setNewLoreContent("");
+      setNewLoreAlways(false);
+      flashNotice("Lore entry added — triggers automatically when mentioned.");
+      onChanged?.();
+    } catch {
+      setLoreError("Couldn't reach the server.");
+    } finally {
+      setAddingLore(false);
+    }
+  }
+
+  async function onToggleLore(entry: LoreEntry) {
+    if (busyLoreId) return;
+    setBusyLoreId(entry.id);
+    setLoreError("");
+    try {
+      const res = await apiFetch(`/api/chat/${characterId}/lore/${entry.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ enabled: !entry.enabled }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.entry) {
+        setLoreEntries((prev) => prev.map((e) => (e.id === entry.id ? (data.entry as LoreEntry) : e)));
+      }
+    } catch {
+      setLoreError("Couldn't update lore entry.");
+    } finally {
+      setBusyLoreId(null);
+    }
+  }
+
+  async function onDeleteLore(entry: LoreEntry) {
+    if (busyLoreId) return;
+    setBusyLoreId(entry.id);
+    setLoreError("");
+    try {
+      const res = await apiFetch(`/api/chat/${characterId}/lore/${entry.id}`, { method: "DELETE" });
+      if (res.ok) {
+        setLoreEntries((prev) => prev.filter((e) => e.id !== entry.id));
+        flashNotice(`Removed lore "${entry.title}".`);
+      }
+    } catch {
+      setLoreError("Couldn't delete lore entry.");
+    } finally {
+      setBusyLoreId(null);
+    }
+  }
+
   useEffect(() => {
     if (!open) {
       loadSeqRef.current += 1;
@@ -141,8 +259,11 @@ export default function MemoryPanel({
     setDeletingPinId(null);
     setConfirmForgetOpen(false);
     setNotice("");
+    setActiveTab("memory");
+    setLoreError("");
     void load(false);
-  }, [open, characterId, conversationId, load]);
+    void loadLore();
+  }, [open, characterId, conversationId, load, loadLore]);
 
   useEffect(() => {
     return () => {
@@ -463,6 +584,31 @@ export default function MemoryPanel({
           </button>
         </div>
 
+        <div className="px-5 pt-2 pb-1 flex items-center gap-2 border-b border-white/10">
+          <button
+            type="button"
+            onClick={() => setActiveTab("memory")}
+            className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+              activeTab === "memory"
+                ? "bg-gold text-ink"
+                : "text-parchment/65 hover:text-parchment bg-white/5"
+            }`}
+          >
+            ◇ Summary &amp; Pins ({pins.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("lore")}
+            className={`px-3 py-1.5 rounded-full text-xs font-medium transition-all ${
+              activeTab === "lore"
+                ? "bg-gold text-ink"
+                : "text-parchment/65 hover:text-parchment bg-white/5"
+            }`}
+          >
+            📚 Lorebook / World Info ({loreEntries.length})
+          </button>
+        </div>
+
         {(loadError || notice) && (
           <div className="rp-memory-alerts">
             {loadError && (
@@ -479,7 +625,144 @@ export default function MemoryPanel({
         )}
 
         <div className="rp-memory-body">
-          {loading ? (
+          {activeTab === "lore" ? (
+            <section className="rp-memory-section space-y-4" aria-label="World Info Lorebook">
+              <div>
+                <h3 className="text-sm font-medium text-parchment">Keyword-triggered World Info</h3>
+                <p className="rp-memory-hint">
+                  Entries only enter context when their trigger keywords appear in chat (or when marked Always Active), keeping memory deep without wasting tokens.
+                </p>
+              </div>
+
+              {loreError && (
+                <p role="alert" className="text-xs text-rose bg-rose/10 border border-rose/30 rounded-lg px-3 py-2">
+                  {loreError}
+                </p>
+              )}
+
+              <form onSubmit={onAddLore} className="rounded-xl border border-white/10 bg-white/5 p-3.5 space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    required
+                    maxLength={120}
+                    value={newLoreTitle}
+                    onChange={(e) => setNewLoreTitle(e.target.value)}
+                    placeholder="Entry title (e.g., Lake House, Sister Maya, Secret Pact)"
+                    className="rounded-lg bg-plum-deep/70 border border-white/15 px-3 py-2 text-xs text-parchment focus-ring"
+                  />
+                  <input
+                    maxLength={500}
+                    value={newLoreKeywords}
+                    onChange={(e) => setNewLoreKeywords(e.target.value)}
+                    placeholder="Trigger keywords (comma-separated: lake, cabin, maya)"
+                    disabled={newLoreAlways}
+                    className="rounded-lg bg-plum-deep/70 border border-white/15 px-3 py-2 text-xs text-parchment focus-ring disabled:opacity-50"
+                  />
+                </div>
+                <textarea
+                  required
+                  rows={3}
+                  maxLength={2000}
+                  value={newLoreContent}
+                  onChange={(e) => setNewLoreContent(e.target.value)}
+                  placeholder="World fact, side character profile, location detail, or rule the AI should follow when triggered…"
+                  className="w-full rounded-lg bg-plum-deep/70 border border-white/15 px-3 py-2 text-xs text-parchment focus-ring"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-parchment/70">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newLoreAlways}
+                        onChange={(e) => setNewLoreAlways(e.target.checked)}
+                      />
+                      Always active
+                    </label>
+                    {conversationId && (
+                      <select
+                        value={newLoreScope}
+                        onChange={(e) => setNewLoreScope(e.target.value as PinScope)}
+                        className="rounded-lg bg-plum-deep/70 border border-white/15 px-2 py-1 text-xs text-parchment"
+                      >
+                        <option value="global">All stories</option>
+                        <option value="story">This story only</option>
+                      </select>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={addingLore || !newLoreTitle.trim() || !newLoreContent.trim()}
+                    className="px-4 py-1.5 rounded-full bg-gold text-ink text-xs font-medium hover:brightness-110 disabled:opacity-50"
+                  >
+                    {addingLore ? "Adding…" : "+ Add lore entry"}
+                  </button>
+                </div>
+              </form>
+
+              {loreLoading ? (
+                <div className="space-y-2 py-2">
+                  <div className="skeleton-text w-full" />
+                  <div className="skeleton-text w-3/4" />
+                </div>
+              ) : loreEntries.length === 0 ? (
+                <p className="text-xs text-parchment/50 py-4 text-center">
+                  No lorebook entries yet. Add side characters, locations, shared secrets, or import a V2/V3 PNG Character Card with a built-in lorebook.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {loreEntries.map((entry) => (
+                    <li
+                      key={entry.id}
+                      className={`rounded-xl border p-3 transition-all ${
+                        entry.enabled
+                          ? "border-white/10 bg-white/5"
+                          : "border-white/5 bg-white/[0.02] opacity-55"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="text-xs font-semibold text-parchment">{entry.title}</span>
+                            {entry.alwaysActive ? (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-gold/20 text-gold">Always active</span>
+                            ) : (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-parchment/70">
+                                Keys: {entry.keywords || "none"}
+                              </span>
+                            )}
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 text-parchment/50">
+                              {entry.conversationId ? "This story" : "All stories"}
+                            </span>
+                          </div>
+                          <p className="text-xs text-parchment/75 mt-1.5 whitespace-pre-wrap">{entry.content}</p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void onToggleLore(entry)}
+                            disabled={busyLoreId === entry.id}
+                            className="text-[11px] px-2 py-1 rounded-full border border-white/15 text-parchment/70 hover:border-gold/40"
+                            title={entry.enabled ? "Pause entry" : "Enable entry"}
+                          >
+                            {entry.enabled ? "On" : "Off"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteLore(entry)}
+                            disabled={busyLoreId === entry.id}
+                            className="rp-story-icon rp-story-delete"
+                            title="Delete lore entry"
+                          >
+                            🗑
+                          </button>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ) : loading ? (
             <div className="space-y-3 py-2" aria-label="Loading memory">
               <div className="skeleton-text w-full" />
               <div className="skeleton-text w-5/6" />

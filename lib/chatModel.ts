@@ -20,6 +20,7 @@ export type ChatConversation = {
   title: string;
   memorySummary?: string;
   summarizedThrough?: number;
+  personaId?: string | null;
   createdAt?: string;
   updatedAt?: string;
 };

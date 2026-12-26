@@ -23,6 +23,8 @@ import MemoryPanel from "@/components/MemoryPanel";
 import StorySwitcher from "@/components/StorySwitcher";
 import AppShell from "@/components/AppShell";
 import StoryDirector from "@/components/StoryDirector";
+import PersonaPickerModal, { type SavedPersona } from "@/components/PersonaPickerModal";
+import { buildV2CharacterCardJson } from "@/lib/characterCardV2";
 import { extractEvents, reconcileReplyFinal } from "@/lib/chatStream";
 import {
   activeVariantOf,
@@ -66,12 +68,29 @@ type Character = {
   avatarUrl: string | null;
   backgroundUrl: string | null;
   accentColor: string;
+  personality?: string;
+  backstory?: string;
   greeting: string;
+  alternateGreetings?: string | null;
   isExplicit: boolean;
   roleplayNotes?: string;
   examples?: string;
   tags?: string;
 };
+
+type ReplyLengthMode = "short" | "balanced" | "detailed";
+const REPLY_LENGTH_KEY = "rolichat:replyLength";
+const REPLY_LENGTH_OPTIONS: { id: ReplyLengthMode; label: string; hint: string }[] = [
+  { id: "short", label: "Short", hint: "Snappy, punchy turns" },
+  { id: "balanced", label: "Balanced", hint: "Classic 2–3 paragraph pacing" },
+  { id: "detailed", label: "Novella", hint: "Rich long-form storytelling (up to 280w)" },
+];
+
+function getSavedReplyLength(): ReplyLengthMode {
+  if (typeof window === "undefined") return "balanced";
+  const stored = readLocal<unknown>(REPLY_LENGTH_KEY, "balanced");
+  return stored === "short" || stored === "balanced" || stored === "detailed" ? stored : "balanced";
+}
 
 type Message = ChatMessage;
 type Reaction = { emoji: string; count: number; reacted: boolean };
@@ -412,6 +431,20 @@ export default function ChatPage() {
   const [pinningId, setPinningId] = useState<string | null>(null);
   const [swipingId, setSwipingId] = useState<string | null>(null);
   const [streamStatus, setStreamStatus] = useState("");
+
+  // Leapfrog features: Reply Length mode, Multi-Persona binding, Chat Branching,
+  // In-Chat Scene/Selfie visualization, Alternate Greetings, and Push-to-Talk Mic STT.
+  const [replyLength, setReplyLength] = useState<ReplyLengthMode>(getSavedReplyLength);
+  const [personaModalOpen, setPersonaModalOpen] = useState(false);
+  const [activePersona, setActivePersona] = useState<SavedPersona | null>(null);
+  const [activePersonaId, setActivePersonaId] = useState<string | null>(null);
+  const [greetingIndex, setGreetingIndex] = useState(0);
+  const [branchingId, setBranchingId] = useState<string | null>(null);
+  const [sceneImages, setSceneImages] = useState<Record<string, { url: string; mode: "scene" | "selfie" }>>({});
+  const [visualizingId, setVisualizingId] = useState<string | null>(null);
+  const [micSupported, setMicSupported] = useState(false);
+  const [listening, setListening] = useState(false);
+  const speechRecRef = useRef<{ stop: () => void } | null>(null);
 
   const conversationIdRef = useRef<string | null>(null);
   const conversationsRef = useRef<ChatConversation[]>([]);
@@ -924,11 +957,227 @@ export default function ChatPage() {
     showToast(saved ? "Direction saved. It applies to your next reply." : "Direction applied for this session; browser storage is unavailable.");
   }
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+    setMicSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+    return () => {
+      try { speechRecRef.current?.stop(); } catch { /* ignore */ }
+    };
+  }, []);
+
+  // Keep activePersonaId synced with the currently open story's persona binding.
+  useEffect(() => {
+    const activeConv = conversations.find((c) => c.id === conversationId);
+    const boundId = activeConv?.personaId ?? null;
+    setActivePersonaId(boundId);
+    if (!boundId) setActivePersona(null);
+  }, [conversationId, conversations]);
+
+  const greetingChoices = useMemo(() => {
+    if (!character) return [];
+    const list = [character.greeting];
+    if (character.alternateGreetings) {
+      try {
+        const parsed = JSON.parse(character.alternateGreetings);
+        if (Array.isArray(parsed)) {
+          for (const g of parsed) {
+            if (typeof g === "string" && g.trim() && !list.includes(g.trim())) {
+              list.push(g.trim());
+            }
+          }
+        }
+      } catch { /* ignore malformed alternateGreetings */ }
+    }
+    return list;
+  }, [character]);
+
+  const activeGreeting = greetingChoices[greetingIndex % Math.max(1, greetingChoices.length)] ?? character?.greeting ?? "";
+
+  function cycleReplyLength() {
+    const idx = REPLY_LENGTH_OPTIONS.findIndex((o) => o.id === replyLength);
+    const next = REPLY_LENGTH_OPTIONS[(idx + 1) % REPLY_LENGTH_OPTIONS.length];
+    setReplyLength(next.id);
+    writeLocal(REPLY_LENGTH_KEY, next.id);
+    showToast(`Reply length: ${next.label} (${next.hint})`);
+  }
+
+  async function handleSelectPersona(persona: SavedPersona | null) {
+    setActivePersona(persona);
+    const nextId = persona?.id ?? null;
+    setActivePersonaId(nextId);
+    const activeStoryId = conversationIdRef.current;
+    if (activeStoryId) {
+      try {
+        const res = await apiFetch(`/api/chat/${characterId}/conversations/${activeStoryId}`, {
+          method: "PATCH",
+          body: JSON.stringify({ personaId: nextId }),
+        });
+        if (res.ok) {
+          commitConversations(
+            conversationsRef.current.map((c) => (c.id === activeStoryId ? { ...c, personaId: nextId } : c))
+          );
+        }
+      } catch { /* non-fatal */ }
+    }
+    showToast(persona ? `Roleplaying as ${persona.name}` : "Using default account persona");
+  }
+
+  async function onForkFromMessage(messageId: string) {
+    const activeStoryId = conversationIdRef.current;
+    if (!activeStoryId || branchingId || sendingRef.current) return;
+    setBranchingId(messageId);
+    setError("");
+    try {
+      const res = await apiFetch(`/api/chat/${characterId}/conversations/${activeStoryId}/fork`, {
+        method: "POST",
+        body: JSON.stringify({ messageId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.conversation) {
+        showToast(data.error || "Couldn't branch from that message.");
+        return;
+      }
+      if (Array.isArray(data.conversations)) commitConversations(data.conversations as ChatConversation[]);
+      applyConversationId(data.conversation.id);
+      hasLoadedOlderRef.current = false;
+      setMessages(Array.isArray(data.messages) ? (data.messages as Message[]) : []);
+      setHasMoreMessages(false);
+      setNextCursor(null);
+      setSceneImages({});
+      lastActionRef.current = null;
+      void refreshMemorySnapshot();
+      showToast(`Branched into “${data.conversation.title}”.`);
+    } catch {
+      showToast("Couldn't branch the story right now.");
+    } finally {
+      setBranchingId(null);
+    }
+  }
+
+  async function onVisualizeMessage(messageId: string, mode: "scene" | "selfie" = "scene") {
+    if (visualizingId) return;
+    setVisualizingId(messageId);
+    setError("");
+    try {
+      const res = await apiFetch(`/api/chat/${characterId}/scene-image`, {
+        method: "POST",
+        body: JSON.stringify({
+          messageId,
+          mode,
+          ...(conversationIdRef.current ? { conversationId: conversationIdRef.current } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.imageUrl) {
+        showToast(data.error || "Couldn't visualize this moment right now.");
+        return;
+      }
+      setSceneImages((prev) => ({ ...prev, [messageId]: { url: data.imageUrl as string, mode } }));
+      showToast(mode === "selfie" ? "Selfie generated." : "Scene illustrated.");
+    } catch {
+      showToast("Couldn't reach the image generator right now.");
+    } finally {
+      setVisualizingId(null);
+    }
+  }
+
+  function toggleVoiceMic() {
+    if (listening) {
+      try { speechRecRef.current?.stop(); } catch { /* ignore */ }
+      speechRecRef.current = null;
+      setListening(false);
+      return;
+    }
+    const w = window as unknown as {
+      SpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        lang: string;
+        interimResults: boolean;
+        continuous: boolean;
+        onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!Ctor) {
+      showToast("Voice input isn't supported in this browser.");
+      return;
+    }
+    try {
+      const rec = new Ctor();
+      rec.lang = navigator.language?.toLowerCase().startsWith("hi") ? "hi-IN" : "en-IN";
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.onresult = (ev) => {
+        const transcript = Array.from(ev.results)
+          .map((r) => r[0]?.transcript ?? "")
+          .join(" ")
+          .trim();
+        if (transcript) {
+          const current = inputRef.current.trim();
+          const joined = current ? `${current} ${transcript}` : transcript;
+          updateDraft(joined.slice(0, MAX_MESSAGE_LENGTH));
+          textareaRef.current?.focus();
+        }
+      };
+      rec.onerror = () => setListening(false);
+      rec.onend = () => {
+        speechRecRef.current = null;
+        setListening(false);
+      };
+      speechRecRef.current = rec;
+      setListening(true);
+      rec.start();
+    } catch {
+      setListening(false);
+      showToast("Microphone permission is needed for voice input.");
+    }
+  }
+
+  function exportV2Card() {
+    if (!character) return;
+    const json = buildV2CharacterCardJson({
+      name: character.name,
+      tagline: character.tagline,
+      personality: character.personality || "",
+      backstory: character.backstory || "",
+      greeting: character.greeting,
+      alternateGreetings: character.alternateGreetings,
+      examples: character.examples,
+      tags: character.tags,
+      roleplayNotes: character.roleplayNotes,
+    });
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    const slug = character.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "character";
+    a.href = url;
+    a.download = `${slug}.v2.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(`Exported ${character.name} as a V2 Character Card.`);
+  }
+
   function buildStoryChatBody(payload: Record<string, unknown>, storyIdOverride?: string | null) {
     const activeStoryId = storyIdOverride === undefined ? conversationIdRef.current : storyIdOverride;
     return buildChatBody(roleplayPrefs, {
       ...payload,
       ...(activeStoryId ? { conversationId: activeStoryId } : {}),
+      ...(activePersonaId ? { personaId: activePersonaId } : {}),
+      replyLength,
       story,
     });
   }
@@ -2153,6 +2402,17 @@ export default function ChatPage() {
               <button type="button" onClick={() => setDirectorOpen(true)}>
                 ✧ Director{story.scene ? " · On" : ""}
               </button>
+              <button type="button" onClick={() => setPersonaModalOpen(true)} className={activePersonaId ? "rp-toolbar-active" : ""}>
+                👤 {activePersona ? activePersona.name : activePersonaId ? "Persona · On" : "Persona"}
+              </button>
+              <button
+                type="button"
+                onClick={cycleReplyLength}
+                className={replyLength !== "balanced" ? "rp-toolbar-active" : ""}
+                title="Click to cycle Short / Balanced / Novella reply length"
+              >
+                ↕ {REPLY_LENGTH_OPTIONS.find((o) => o.id === replyLength)?.label ?? "Balanced"}
+              </button>
               <button type="button" onClick={() => setMemoryOpen(true)} className={memoryActive ? "rp-toolbar-active" : ""}>
                 ◇ Memory{storyPins.length > 0 ? ` · ${storyPins.length}` : memoryInfo.hasSummary ? " · On" : ""}
               </button>
@@ -2249,8 +2509,31 @@ export default function ChatPage() {
             {messages.length === 0 && !storyLoading && (
               <>
                 <div className="max-w-[85%] sm:max-w-lg chat-bubble-assistant rounded-2xl rounded-tl-sm px-4 py-3 message-slide-in">
-                  {renderMessageContent(character.greeting, true)}
+                  {renderMessageContent(activeGreeting, true)}
                 </div>
+                {greetingChoices.length > 1 && (
+                  <div className="flex items-center gap-2 text-xs text-parchment/65">
+                    <button
+                      type="button"
+                      onClick={() => setGreetingIndex((n) => (n - 1 + greetingChoices.length) % greetingChoices.length)}
+                      className="rp-inline-pill"
+                      aria-label="Previous opening scene"
+                    >
+                      ‹
+                    </button>
+                    <span>
+                      Opening {(greetingIndex % greetingChoices.length) + 1} / {greetingChoices.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setGreetingIndex((n) => (n + 1) % greetingChoices.length)}
+                      className="rp-inline-pill"
+                      aria-label="Next opening scene"
+                    >
+                      ›
+                    </button>
+                  </div>
+                )}
                 <div className="rp-opening">
                   <p>Every good story starts with a choice.</p>
                   <button type="button" onClick={() => setDirectorOpen(true)}>Set the scene ↗</button>
@@ -2488,6 +2771,59 @@ export default function ChatPage() {
                             {voiceSpeed}×
                           </button>
                         )}
+
+                        {!isLocalMsg && (
+                          <button
+                            type="button"
+                            onClick={() => void onVisualizeMessage(m.id, "scene")}
+                            disabled={Boolean(visualizingId)}
+                            className={`rp-inline-pill ${sceneImages[m.id] ? "rp-inline-pill-active" : ""}`}
+                            title="Illustrate this moment as an AI scene image"
+                          >
+                            {visualizingId === m.id ? "🎨 Drawing…" : "📸 Scene"}
+                          </button>
+                        )}
+
+                        {!isLocalMsg && conversationId && !sending && (
+                          <button
+                            type="button"
+                            onClick={() => void onForkFromMessage(m.id)}
+                            disabled={branchingId === m.id}
+                            className="rp-inline-pill"
+                            title="Branch a new alternate timeline from this message"
+                          >
+                            {branchingId === m.id ? "Branching…" : "⑂ Branch"}
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Inline generated scene art / selfie card */}
+                    {sceneImages[m.id] && (
+                      <div className="mt-2 max-w-sm rounded-2xl overflow-hidden border border-gold/25 bg-surface-card shadow-lg message-slide-in">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedAvatar(resolveMediaUrl(sceneImages[m.id].url) || sceneImages[m.id].url)}
+                          className="block w-full focus-ring"
+                          title="Tap to expand image"
+                        >
+                          <img
+                            src={resolveMediaUrl(sceneImages[m.id].url) || sceneImages[m.id].url}
+                            alt={`${character.name} scene`}
+                            className="w-full max-h-80 object-cover"
+                          />
+                        </button>
+                        <div className="px-3 py-1.5 flex items-center justify-between text-[11px] text-parchment/60 bg-plum-deep/60">
+                          <span>{sceneImages[m.id].mode === "selfie" ? "🤳 Selfie" : "📸 Scene illustration"}</span>
+                          <button
+                            type="button"
+                            onClick={() => void onVisualizeMessage(m.id, "selfie")}
+                            disabled={Boolean(visualizingId)}
+                            className="text-gold hover:underline disabled:opacity-50"
+                          >
+                            Try selfie
+                          </button>
+                        </div>
                       </div>
                     )}
 
@@ -2574,6 +2910,24 @@ export default function ChatPage() {
                                   className="w-full text-left px-3 py-1.5 hover:bg-white/5 text-parchment/80 hover:text-gold transition-colors text-xs"
                                 >
                                   ↻ Regenerate
+                                </button>
+                              )}
+                              {!isLocalMsg && conversationId && !sendingRef.current && (
+                                <button
+                                  type="button"
+                                  onClick={() => { void onForkFromMessage(m.id); setOpenMenuId(null); }}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-white/5 text-parchment/80 hover:text-gold transition-colors text-xs"
+                                >
+                                  ⑂ Branch story from here
+                                </button>
+                              )}
+                              {!isLocalMsg && m.role === "assistant" && (
+                                <button
+                                  type="button"
+                                  onClick={() => { void onVisualizeMessage(m.id, "selfie"); setOpenMenuId(null); }}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-white/5 text-parchment/80 hover:text-gold transition-colors text-xs"
+                                >
+                                  🤳 Request character selfie
                                 </button>
                               )}
                               {!isLocalMsg && (
@@ -2663,9 +3017,17 @@ export default function ChatPage() {
                   }}
                   disabled={messages.length === 0}
                   className="quick-action-btn"
-                  title="Quick react"
+                  title="Heart last reply"
                 >
                   ❤️
+                </button>
+                <button
+                  type="button"
+                  onClick={exportV2Card}
+                  className="scenario-action-btn"
+                  title="Export character as V2 Card JSON (SillyTavern / JanitorAI compatible)"
+                >
+                  ⤓ V2 Card
                 </button>
               </div>
             </div>
@@ -2733,6 +3095,13 @@ export default function ChatPage() {
             conversationTitle={activeStoryTitle}
             onClose={() => setMemoryOpen(false)}
             onChanged={handleMemoryChanged}
+          />
+
+          <PersonaPickerModal
+            open={personaModalOpen}
+            activePersonaId={activePersonaId}
+            onSelect={(p) => void handleSelectPersona(p)}
+            onClose={() => setPersonaModalOpen(false)}
           />
 
           {shortcutsOpen && (
@@ -2905,6 +3274,22 @@ export default function ChatPage() {
                   ((ooc))
                 </button>
               </div>
+              {micSupported && (
+                <button
+                  type="button"
+                  onClick={toggleVoiceMic}
+                  aria-pressed={listening}
+                  title={listening ? "Stop voice input" : "Speak to type (English / Hinglish)"}
+                  aria-label={listening ? "Stop voice input" : "Start voice input"}
+                  className={`px-2.5 py-2 rounded-full text-xs border transition-all focus-ring ${
+                    listening
+                      ? "bg-rose/25 border-rose/50 text-rose animate-pulse"
+                      : "border-white/15 text-parchment/70 hover:border-gold/40 hover:text-gold"
+                  }`}
+                >
+                  {listening ? "● Rec" : "🎤"}
+                </button>
+              )}
               {sending ? (
                 <button
                   type="button"
