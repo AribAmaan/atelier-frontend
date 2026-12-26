@@ -40,6 +40,7 @@ function relativeTime(iso?: string): string | null {
 
 const EMOJI_CHOICES = ["🌸", "🦊", "🌙", "⚔️", "🕯️", "🐉", "☕", "🌊"];
 const MAX_FIELD_LENGTH = 1200;
+const MAX_LONG_FIELD_LENGTH = 4000;
 
 function slugifyAvatar(name: string): string {
   const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -379,11 +380,11 @@ export default function DashboardPage() {
             value={personality}
             onChange={(e) => setPersonality(e.target.value)}
             rows={2}
-            maxLength={MAX_FIELD_LENGTH}
+            maxLength={MAX_LONG_FIELD_LENGTH}
             className="w-full rounded-xl bg-plum-deep/80 border border-white/10 px-4 py-2.5 focus-ring placeholder:text-parchment/25"
             placeholder="e.g. dry humor, fiercely loyal, terrible at small talk"
           />
-          <p className="text-right text-xs text-parchment/40 mb-4">{personality.length}/{MAX_FIELD_LENGTH}</p>
+          <p className="text-right text-xs text-parchment/40 mb-4">{personality.length}/{MAX_LONG_FIELD_LENGTH}</p>
 
           <label className="block text-sm mb-1.5 text-parchment/60">Backstory</label>
           <textarea
@@ -391,11 +392,11 @@ export default function DashboardPage() {
             value={backstory}
             onChange={(e) => setBackstory(e.target.value)}
             rows={4}
-            maxLength={MAX_FIELD_LENGTH}
+            maxLength={MAX_LONG_FIELD_LENGTH}
             className="w-full rounded-xl bg-plum-deep/80 border border-white/10 px-4 py-2.5 focus-ring placeholder:text-parchment/25"
             placeholder="What's their history? What do they want? What do they avoid talking about?"
           />
-          <p className="text-right text-xs text-parchment/40 mb-4">{backstory.length}/{MAX_FIELD_LENGTH}</p>
+          <p className="text-right text-xs text-parchment/40 mb-4">{backstory.length}/{MAX_LONG_FIELD_LENGTH}</p>
 
           <label className="block text-sm mb-1.5 text-parchment/60">Opening greeting</label>
           <textarea
@@ -403,9 +404,11 @@ export default function DashboardPage() {
             value={greeting}
             onChange={(e) => setGreeting(e.target.value)}
             rows={2}
-            className="w-full mb-4 rounded-xl bg-plum-deep/80 border border-white/10 px-4 py-2.5 focus-ring placeholder:text-parchment/25"
+            maxLength={MAX_LONG_FIELD_LENGTH}
+            className="w-full rounded-xl bg-plum-deep/80 border border-white/10 px-4 py-2.5 focus-ring placeholder:text-parchment/25"
             placeholder="The first line they say when a chat opens"
           />
+          <p className="text-right text-xs text-parchment/40 mb-4">{greeting.length}/{MAX_LONG_FIELD_LENGTH}</p>
 
           <label className="flex items-center gap-2 mb-4 text-sm text-parchment/60 cursor-pointer group">
             <input

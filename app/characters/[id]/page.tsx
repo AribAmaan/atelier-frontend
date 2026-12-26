@@ -7,7 +7,7 @@ import { apiFetch, resolveMediaUrl } from "@/lib/api";
 import { fetchAndCacheUser } from "@/lib/authCache";
 import RequireAuth from "@/components/RequireAuth";
 import AppShell from "@/components/AppShell";
-import { inferTags, formatRemixCount, type ExploreCardCharacter } from "@/components/ExploreCharacterCard";
+import { inferTags, formatRemixCount, formatCompactCount, type ExploreCardCharacter } from "@/components/ExploreCharacterCard";
 import { getCharacterBackground } from "@/lib/characterBackgrounds";
 
 type CharacterDetail = ExploreCardCharacter & {
@@ -15,7 +15,18 @@ type CharacterDetail = ExploreCardCharacter & {
   backgroundUrl?: string | null;
   backstory?: string;
   greeting?: string;
+  alternateGreetings?: string | null;
 };
+
+function countAlternateGreetings(raw?: string | null): number {
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((g) => typeof g === "string" && g.trim().length > 0).length : 0;
+  } catch {
+    return 0;
+  }
+}
 
 const REPORT_REASONS: { value: string; label: string }[] = [
   { value: "harassment_or_hate", label: "Harassment or hate speech" },
@@ -33,6 +44,7 @@ export default function CharacterDetailPage() {
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [starting, setStarting] = useState(false);
+  const [liking, setLiking] = useState(false);
   const [error, setError] = useState("");
 
   const [reportOpen, setReportOpen] = useState(false);
@@ -98,6 +110,22 @@ export default function CharacterDetailPage() {
       setError("Couldn't reach the server.");
     } finally {
       setStarting(false);
+    }
+  }
+
+  async function onToggleLike() {
+    if (!character || liking) return;
+    setLiking(true);
+    try {
+      const res = await apiFetch(`/api/characters/${character.id}/like`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && typeof data.liked === "boolean" && typeof data.likeCount === "number") {
+        setCharacter((prev) => (prev ? { ...prev, likedByMe: data.liked, likeCount: data.likeCount } : prev));
+      }
+    } catch {
+      // ignore transient network error
+    } finally {
+      setLiking(false);
     }
   }
 
@@ -206,6 +234,19 @@ export default function CharacterDetailPage() {
                       <p className="text-xs text-parchment/50">by {character.owner.displayName}</p>
                     )}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => void onToggleLike()}
+                    disabled={liking}
+                    aria-pressed={Boolean(character.likedByMe)}
+                    className={`shrink-0 px-3.5 py-2 rounded-full text-xs font-medium border transition-all focus-ring disabled:opacity-50 ${
+                      character.likedByMe
+                        ? "bg-rose/20 border-rose/50 text-rose"
+                        : "bg-white/5 border-white/15 text-parchment/75 hover:border-rose/40 hover:text-rose"
+                    }`}
+                  >
+                    {character.likedByMe ? "♥" : "♡"} {formatCompactCount(character.likeCount)}
+                  </button>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 mb-5">
@@ -220,6 +261,16 @@ export default function CharacterDetailPage() {
                   {typeof character.remixCount === "number" && (
                     <span className="text-[11px] px-2.5 py-1 rounded-full bg-white/5 text-parchment/40 border border-white/5">
                       {formatRemixCount(character.remixCount)}
+                    </span>
+                  )}
+                  {(character.chatCount ?? 0) > 0 && (
+                    <span className="text-[11px] px-2.5 py-1 rounded-full bg-white/5 text-parchment/40 border border-white/5">
+                      💬 {formatCompactCount(character.chatCount)} chats
+                    </span>
+                  )}
+                  {countAlternateGreetings(character.alternateGreetings) > 0 && (
+                    <span className="text-[11px] px-2.5 py-1 rounded-full bg-gold/10 text-gold/80 border border-gold/25">
+                      ✦ {countAlternateGreetings(character.alternateGreetings) + 1} openings
                     </span>
                   )}
                 </div>

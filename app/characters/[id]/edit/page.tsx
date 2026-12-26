@@ -18,6 +18,7 @@ type Character = {
   personality: string;
   backstory: string;
   greeting: string;
+  alternateGreetings?: string | null;
   isExplicit: boolean;
   isPublic: boolean;
   roleplayNotes?: string;
@@ -28,6 +29,21 @@ type Character = {
 };
 
 const EMOJI_CHOICES = ["🌸", "🦊", "🌙", "⚔️", "🕯️", "🐉", "☕", "🌊"];
+const MAX_LONG_FIELD_LENGTH = 4000;
+const MAX_ALTERNATE_GREETINGS = 10;
+
+function parseAlternateGreetingsList(raw?: string | null): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((g): g is string => typeof g === "string" && g.trim().length > 0).slice(0, MAX_ALTERNATE_GREETINGS);
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return [];
+}
 
 function formatTagsForInput(raw?: string | null): string {
   if (!raw) return "";
@@ -56,6 +72,7 @@ export default function EditCharacterPage() {
   const [personality, setPersonality] = useState("");
   const [backstory, setBackstory] = useState("");
   const [greeting, setGreeting] = useState("");
+  const [alternateGreetings, setAlternateGreetings] = useState<string[]>([]);
   const [avatarEmoji, setAvatarEmoji] = useState("🌸");
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [isExplicit, setIsExplicit] = useState(false);
@@ -88,6 +105,7 @@ export default function EditCharacterPage() {
         setPersonality(c.personality);
         setBackstory(c.backstory);
         setGreeting(c.greeting);
+        setAlternateGreetings(parseAlternateGreetingsList(c.alternateGreetings));
         setAvatarEmoji(c.avatarEmoji);
         setAvatarUrl(c.avatarUrl);
         setBgUrl(c.backgroundUrl ?? null);
@@ -116,6 +134,7 @@ export default function EditCharacterPage() {
           personality,
           backstory,
           greeting,
+          alternateGreetings: alternateGreetings.map((g) => g.trim()).filter(Boolean),
           avatarEmoji,
           isExplicit,
           isPublic,
@@ -468,9 +487,11 @@ export default function EditCharacterPage() {
             required
             value={personality}
             onChange={(e) => setPersonality(e.target.value)}
-            rows={2}
-            className="w-full mb-4 rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring"
+            rows={3}
+            maxLength={MAX_LONG_FIELD_LENGTH}
+            className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring"
           />
+          <p className="text-right text-xs text-parchment/40 mb-4">{personality.length}/{MAX_LONG_FIELD_LENGTH}</p>
 
           <label className="block text-sm mb-1 text-parchment/70">Backstory</label>
           <textarea
@@ -478,17 +499,71 @@ export default function EditCharacterPage() {
             value={backstory}
             onChange={(e) => setBackstory(e.target.value)}
             rows={4}
-            className="w-full mb-4 rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring"
+            maxLength={MAX_LONG_FIELD_LENGTH}
+            className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring"
           />
+          <p className="text-right text-xs text-parchment/40 mb-4">{backstory.length}/{MAX_LONG_FIELD_LENGTH}</p>
 
           <label className="block text-sm mb-1 text-parchment/70">Opening greeting</label>
           <textarea
             required
             value={greeting}
             onChange={(e) => setGreeting(e.target.value)}
-            rows={2}
-            className="w-full mb-6 rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring"
+            rows={3}
+            maxLength={MAX_LONG_FIELD_LENGTH}
+            className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 focus-ring"
           />
+          <p className="text-right text-xs text-parchment/40 mb-5">{greeting.length}/{MAX_LONG_FIELD_LENGTH}</p>
+
+          <div className="mb-6 pb-6 border-b border-parchment/10">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label className="block text-sm text-parchment/70">
+                Alternate opening greetings (optional, up to {MAX_ALTERNATE_GREETINGS})
+              </label>
+              {alternateGreetings.length < MAX_ALTERNATE_GREETINGS && (
+                <button
+                  type="button"
+                  onClick={() => setAlternateGreetings((prev) => [...prev, ""])}
+                  className="text-xs px-3 py-1 rounded-full border border-gold/40 bg-gold/10 text-gold hover:bg-gold/20 focus-ring"
+                >
+                  + Add opening
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-parchment/40 mb-3">
+              Let players swipe between different starting scenarios (‹ 1 / N ›) before their first message.
+            </p>
+            {alternateGreetings.length > 0 && (
+              <div className="space-y-3">
+                {alternateGreetings.map((alt, idx) => (
+                  <div key={idx} className="rounded-lg bg-plum-deep/70 border border-parchment/15 p-3">
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-xs text-parchment/55">Alternate opening #{idx + 1}</span>
+                      <button
+                        type="button"
+                        onClick={() => setAlternateGreetings((prev) => prev.filter((_, i) => i !== idx))}
+                        className="text-xs text-rose/80 hover:text-rose focus-ring"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <textarea
+                      value={alt}
+                      onChange={(e) =>
+                        setAlternateGreetings((prev) =>
+                          prev.map((item, i) => (i === idx ? e.target.value.slice(0, MAX_LONG_FIELD_LENGTH) : item))
+                        )
+                      }
+                      rows={2}
+                      maxLength={MAX_LONG_FIELD_LENGTH}
+                      placeholder="Write another starting scene or mood for this character…"
+                      className="w-full rounded-lg bg-plum-deep border border-parchment/20 px-3 py-2 text-sm focus-ring"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="flex items-center gap-3 mb-4 pb-6 border-b border-parchment/10">
             <input

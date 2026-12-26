@@ -1776,6 +1776,8 @@ export default function ChatPage() {
       setMessages([]);
       setHasMoreMessages(false);
       setNextCursor(null);
+      setGreetingIndex(0);
+      setSceneImages({});
       if (typeof data.relationshipLevel === "number") setRelationshipLevel(data.relationshipLevel);
       setError("");
       void refreshMemorySnapshot();
@@ -1822,6 +1824,8 @@ export default function ChatPage() {
     setMessages([]);
     setHasMoreMessages(false);
     setNextCursor(null);
+    setGreetingIndex(0);
+    setSceneImages({});
     setError("");
     lastActionRef.current = null;
     void refreshMemorySnapshot();
@@ -1843,6 +1847,8 @@ export default function ChatPage() {
         setMessages([]);
         setHasMoreMessages(false);
         setNextCursor(null);
+        setGreetingIndex(0);
+        setSceneImages({});
       }
     }
     showToast("Story deleted.");
@@ -2132,7 +2138,7 @@ export default function ChatPage() {
       const inEditable = Boolean(
         target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
       );
-      const modalOpen = enginePickerOpen || memoryOpen || storySwitcherOpen || directorOpen || resetConfirmOpen || deleteConfirmOpen || avatarModalOpen;
+      const modalOpen = enginePickerOpen || memoryOpen || storySwitcherOpen || directorOpen || personaModalOpen || resetConfirmOpen || deleteConfirmOpen || avatarModalOpen;
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k" && !modalOpen) {
         e.preventDefault();
@@ -2163,7 +2169,7 @@ export default function ChatPage() {
     }
     window.addEventListener("keydown", onGlobalKeyDown);
     return () => window.removeEventListener("keydown", onGlobalKeyDown);
-  }, [enginePickerOpen, memoryOpen, storySwitcherOpen, directorOpen, resetConfirmOpen, deleteConfirmOpen, avatarModalOpen, shortcutsOpen, searchOpen, focusMode, editingId, onSwipeVariant]);
+  }, [enginePickerOpen, memoryOpen, storySwitcherOpen, directorOpen, personaModalOpen, resetConfirmOpen, deleteConfirmOpen, avatarModalOpen, shortcutsOpen, searchOpen, focusMode, editingId, onSwipeVariant]);
 
   function onBubbleTouchStart(e: TouchEvent<HTMLDivElement>, message: Message) {
     if (variantCountOf(message) <= 1 || sendingRef.current || message.id.startsWith("local-")) return;
@@ -3149,6 +3155,9 @@ export default function ChatPage() {
             open={personaModalOpen}
             activePersonaId={activePersonaId}
             onSelect={(p) => void handleSelectPersona(p)}
+            onUpdated={(updated) => {
+              if (updated.id === activePersonaId) setActivePersona(updated);
+            }}
             onClose={() => setPersonaModalOpen(false)}
           />
 

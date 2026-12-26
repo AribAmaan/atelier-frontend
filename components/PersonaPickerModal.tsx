@@ -16,6 +16,7 @@ type Props = {
   open: boolean;
   activePersonaId: string | null;
   onSelect: (persona: SavedPersona | null) => void;
+  onUpdated?: (persona: SavedPersona) => void;
   onClose: () => void;
 };
 
@@ -24,11 +25,12 @@ type Props = {
  * (name, pronouns, role/details) and bind any persona to the current story
  * across devices — matching JanitorAI, Character.AI, and SillyTavern.
  */
-export default function PersonaPickerModal({ open, activePersonaId, onSelect, onClose }: Props) {
+export default function PersonaPickerModal({ open, activePersonaId, onSelect, onUpdated, onClose }: Props) {
   const [personas, setPersonas] = useState<SavedPersona[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [creating, setCreating] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [gender, setGender] = useState("");
   const [pronouns, setPronouns] = useState("");
@@ -36,6 +38,7 @@ export default function PersonaPickerModal({ open, activePersonaId, onSelect, on
   const [isDefault, setIsDefault] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [defaultingId, setDefaultingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -58,6 +61,12 @@ export default function PersonaPickerModal({ open, activePersonaId, onSelect, on
   useEffect(() => {
     if (!open) return;
     setCreating(false);
+    setEditingId(null);
+    setName("");
+    setGender("");
+    setPronouns("");
+    setDetails("");
+    setIsDefault(false);
     setError("");
     void load();
   }, [open, load]);
@@ -71,40 +80,113 @@ export default function PersonaPickerModal({ open, activePersonaId, onSelect, on
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose]);
 
-  async function onCreate(e: FormEvent) {
+  function startNewPersona() {
+    setEditingId(null);
+    setName("");
+    setGender("");
+    setPronouns("");
+    setDetails("");
+    setIsDefault(false);
+    setCreating(true);
+    setError("");
+  }
+
+  function startEditPersona(p: SavedPersona) {
+    setEditingId(p.id);
+    setName(p.name);
+    setGender(p.gender ?? "");
+    setPronouns(p.pronouns ?? "");
+    setDetails(p.details ?? "");
+    setIsDefault(p.isDefault);
+    setCreating(true);
+    setError("");
+  }
+
+  function closeForm() {
+    setCreating(false);
+    setEditingId(null);
+    setName("");
+    setGender("");
+    setPronouns("");
+    setDetails("");
+    setIsDefault(false);
+  }
+
+  async function onSubmitPersona(e: FormEvent) {
     e.preventDefault();
     if (!name.trim() || saving) return;
     setSaving(true);
     setError("");
     try {
-      const res = await apiFetch("/api/auth/personas", {
-        method: "POST",
-        body: JSON.stringify({
-          name: name.trim(),
-          gender: gender.trim() || null,
-          pronouns: pronouns.trim() || null,
-          details: details.trim(),
-          isDefault,
-        }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setError(data.error || "Couldn't save persona.");
-        return;
+      const payload = {
+        name: name.trim(),
+        gender: gender.trim() || null,
+        pronouns: pronouns.trim() || null,
+        details: details.trim(),
+        isDefault,
+      };
+      if (editingId) {
+        const res = await apiFetch(`/api/auth/personas/${editingId}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(data.error || "Couldn't update persona.");
+          return;
+        }
+        const updated = data.persona as SavedPersona;
+        setPersonas((prev) =>
+          prev.map((p) => {
+            if (p.id === updated.id) return updated;
+            return updated.isDefault ? { ...p, isDefault: false } : p;
+          })
+        );
+        onUpdated?.(updated);
+        closeForm();
+      } else {
+        const res = await apiFetch("/api/auth/personas", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setError(data.error || "Couldn't save persona.");
+          return;
+        }
+        const created = data.persona as SavedPersona;
+        setPersonas((prev) => [created, ...prev.map((p) => (created.isDefault ? { ...p, isDefault: false } : p))]);
+        closeForm();
+        onSelect(created);
       }
-      const created = data.persona as SavedPersona;
-      setPersonas((prev) => [created, ...prev.map((p) => (created.isDefault ? { ...p, isDefault: false } : p))]);
-      setName("");
-      setGender("");
-      setPronouns("");
-      setDetails("");
-      setIsDefault(false);
-      setCreating(false);
-      onSelect(created);
     } catch {
       setError("Couldn't reach the server.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function onSetDefault(p: SavedPersona) {
+    if (defaultingId || p.isDefault) return;
+    setDefaultingId(p.id);
+    setError("");
+    try {
+      const res = await apiFetch(`/api/auth/personas/${p.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isDefault: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(data.error || "Couldn't update default persona.");
+        return;
+      }
+      const updated = data.persona as SavedPersona;
+      setPersonas((prev) => prev.map((item) => (item.id === updated.id ? updated : { ...item, isDefault: false })));
+      onUpdated?.(updated);
+    } catch {
+      setError("Couldn't reach the server.");
+    } finally {
+      setDefaultingId(null);
     }
   }
 
@@ -119,8 +201,9 @@ export default function PersonaPickerModal({ open, activePersonaId, onSelect, on
         setError(data.error || "Couldn't delete persona.");
         return;
       }
-      setPersonas((prev) => prev.filter((p) => p.id !== id));
+      if (editingId === id) closeForm();
       if (activePersonaId === id) onSelect(null);
+      await load();
     } catch {
       setError("Couldn't reach the server.");
     } finally {
@@ -225,24 +308,47 @@ export default function PersonaPickerModal({ open, activePersonaId, onSelect, on
                       <p className="text-xs text-parchment/60 mt-1 line-clamp-2">{p.details}</p>
                     )}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => void onDelete(p.id)}
-                    disabled={deletingId === p.id}
-                    className="rp-story-icon rp-story-delete shrink-0"
-                    title="Delete persona"
-                    aria-label={`Delete persona ${p.name}`}
-                  >
-                    {deletingId === p.id ? "…" : "🗑"}
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {!p.isDefault && (
+                      <button
+                        type="button"
+                        onClick={() => void onSetDefault(p)}
+                        disabled={defaultingId === p.id}
+                        className="rp-story-icon"
+                        title="Make default persona"
+                        aria-label={`Set ${p.name} as default persona`}
+                      >
+                        {defaultingId === p.id ? "…" : "☆"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => startEditPersona(p)}
+                      className="rp-story-icon"
+                      title="Edit persona"
+                      aria-label={`Edit persona ${p.name}`}
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onDelete(p.id)}
+                      disabled={deletingId === p.id}
+                      className="rp-story-icon rp-story-delete"
+                      title="Delete persona"
+                      aria-label={`Delete persona ${p.name}`}
+                    >
+                      {deletingId === p.id ? "…" : "🗑"}
+                    </button>
+                  </div>
                 </div>
               );
             })
           )}
 
           {creating && (
-            <form onSubmit={onCreate} className="rounded-xl border border-gold/30 bg-plum-deep/60 p-3.5 space-y-2.5">
-              <p className="text-xs font-medium text-gold">New persona</p>
+            <form onSubmit={onSubmitPersona} className="rounded-xl border border-gold/30 bg-plum-deep/60 p-3.5 space-y-2.5">
+              <p className="text-xs font-medium text-gold">{editingId ? "Edit persona" : "New persona"}</p>
               <input
                 required
                 maxLength={80}
@@ -286,7 +392,7 @@ export default function PersonaPickerModal({ open, activePersonaId, onSelect, on
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setCreating(false)}
+                  onClick={closeForm}
                   className="px-3 py-1.5 rounded-full text-xs text-parchment/60 hover:text-parchment"
                 >
                   Cancel
@@ -296,7 +402,7 @@ export default function PersonaPickerModal({ open, activePersonaId, onSelect, on
                   disabled={saving || !name.trim()}
                   className="px-4 py-1.5 rounded-full bg-gold text-ink text-xs font-medium hover:brightness-110 disabled:opacity-50"
                 >
-                  {saving ? "Saving…" : "Save & use"}
+                  {saving ? "Saving…" : editingId ? "Save changes" : "Save & use"}
                 </button>
               </div>
             </form>
@@ -306,7 +412,7 @@ export default function PersonaPickerModal({ open, activePersonaId, onSelect, on
         <div className="flex items-center justify-between gap-2 pt-3 mt-3 border-t border-white/10">
           <button
             type="button"
-            onClick={() => setCreating((v) => !v)}
+            onClick={() => (creating ? closeForm() : startNewPersona())}
             className="text-xs px-3.5 py-1.5 rounded-full border border-gold/40 bg-gold/10 text-gold hover:bg-gold/20 focus-ring"
           >
             {creating ? "Hide form" : "+ Create new persona"}

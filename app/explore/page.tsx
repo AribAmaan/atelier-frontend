@@ -146,12 +146,18 @@ export default function ExplorePage() {
     applyNsfwMode(false);
   }
 
+  const serverSort = tab === "popular" ? "popular" : tab === "trending" ? "trending" : "";
+
   useEffect(() => {
     if (!nsfwReady) return;
     let ignore = false;
     setCharacters(null);
     setLoadError("");
-    apiFetch(`/api/characters/discover${nsfwEnabled ? "?nsfw=1" : ""}`)
+    const params = new URLSearchParams();
+    if (nsfwEnabled) params.set("nsfw", "1");
+    if (serverSort) params.set("sort", serverSort);
+    const qs = params.toString();
+    apiFetch(`/api/characters/discover${qs ? `?${qs}` : ""}`)
       .then(async (r) => (r.ok ? r.json() : Promise.reject()))
       .then((data) => {
         if (!ignore) setCharacters(Array.isArray(data.characters) ? data.characters : []);
@@ -162,7 +168,7 @@ export default function ExplorePage() {
     return () => {
       ignore = true;
     };
-  }, [nsfwEnabled, nsfwReady, reload]);
+  }, [nsfwEnabled, nsfwReady, reload, serverSort]);
 
   const filtered = useMemo(() => {
     if (!characters) return null;

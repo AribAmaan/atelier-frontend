@@ -23,11 +23,17 @@ export type CharacterImportPreview = {
 };
 
 const MAX_FIELD_LENGTH = 1200;
+const MAX_LONG_FIELD_LENGTH = 4000;
 const MAX_IMPORT_BATCH = 50;
 
 function clean(value: unknown, fallback = ""): string {
   if (typeof value !== "string") return fallback;
   return value.trim().slice(0, MAX_FIELD_LENGTH);
+}
+
+function cleanLong(value: unknown, fallback = ""): string {
+  if (typeof value !== "string") return fallback;
+  return value.trim().slice(0, MAX_LONG_FIELD_LENGTH);
 }
 
 /**
@@ -126,9 +132,16 @@ export function parseCharacterEntry(body: unknown, index: number): { entry?: Cha
   const raw = body as Record<string, unknown>;
   const name = clean(raw.name);
   const tagline = clean(raw.tagline);
-  const personality = clean(raw.personality);
-  const backstory = clean(raw.backstory);
-  const greeting = clean(raw.greeting);
+  const personality = cleanLong(raw.personality);
+  const backstory = cleanLong(raw.backstory);
+  const greeting = cleanLong(raw.greeting);
+  const alternateGreetings = Array.isArray(raw.alternateGreetings)
+    ? raw.alternateGreetings
+        .filter((g): g is string => typeof g === "string")
+        .map((g) => g.trim().slice(0, MAX_LONG_FIELD_LENGTH))
+        .filter(Boolean)
+        .slice(0, 10)
+    : undefined;
   const avatarEmoji = clean(raw.avatarEmoji, "🌸").slice(0, 8) || "🌸";
   const accentColor = /^#[0-9a-fA-F]{6}$/i.test(String(raw.accentColor ?? ""))
     ? String(raw.accentColor)
@@ -151,6 +164,7 @@ export function parseCharacterEntry(body: unknown, index: number): { entry?: Cha
       personality,
       backstory,
       greeting,
+      ...(alternateGreetings?.length ? { alternateGreetings } : {}),
       avatarEmoji,
       accentColor,
       isExplicit,
