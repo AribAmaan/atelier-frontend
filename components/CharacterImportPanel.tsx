@@ -126,6 +126,7 @@ export default function CharacterImportPanel({ onImported }: Props) {
     setParseError("");
     setImportError("");
     setImportResult(null);
+    setPngCardFile(null);
   }
 
   return (
@@ -155,6 +156,7 @@ export default function CharacterImportPanel({ onImported }: Props) {
               setPreview(null);
               setParseError("");
               setImportResult(null);
+              setPngCardFile(null);
             }}
             rows={8}
             placeholder={'Paste a JSON array of characters, or the contents of an export file…'}
@@ -211,8 +213,8 @@ export default function CharacterImportPanel({ onImported }: Props) {
 
               {preview.valid.length > 0 && (
                 <ul className="text-xs text-parchment/60 max-h-32 overflow-y-auto space-y-1 mb-3">
-                  {preview.valid.map((c: CharacterImportEntry) => (
-                    <li key={`${c.name}-${c.tagline}`}>
+                  {preview.valid.map((c: CharacterImportEntry, idx: number) => (
+                    <li key={`${c.name}-${idx}`}>
                       {c.avatarEmoji} {c.name}
                       {c.isExplicit ? " · 18+" : ""}
                       {c.alternateGreetings?.length ? ` · +${c.alternateGreetings.length} greetings` : ""}

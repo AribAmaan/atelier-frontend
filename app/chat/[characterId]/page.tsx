@@ -437,10 +437,12 @@ export default function ChatPage() {
   const [replyLength, setReplyLength] = useState<ReplyLengthMode>(getSavedReplyLength);
   const [personaModalOpen, setPersonaModalOpen] = useState(false);
   const [activePersona, setActivePersona] = useState<SavedPersona | null>(null);
+  const activePersonaRef = useRef<SavedPersona | null>(null);
+  activePersonaRef.current = activePersona;
   const [activePersonaId, setActivePersonaId] = useState<string | null>(null);
   const [greetingIndex, setGreetingIndex] = useState(0);
   const [branchingId, setBranchingId] = useState<string | null>(null);
-  const [sceneImages, setSceneImages] = useState<Record<string, { url: string; mode: "scene" | "selfie" }>>({});
+  const [sceneImages, setSceneImages] = useState<Record<string, { url: string; mode: "scene" | "selfie"; failed?: boolean }>>({});
   const [visualizingId, setVisualizingId] = useState<string | null>(null);
   const [micSupported, setMicSupported] = useState(false);
   const [listening, setListening] = useState(false);
@@ -968,15 +970,19 @@ export default function ChatPage() {
 
   // Keep activePersonaId synced with the currently open story's persona binding,
   // and hydrate the persona's name cleanly after reload so the toolbar shows it.
+  // Skip when no story exists yet (conversationId === null) so selecting a
+  // persona before Message 1 is preserved instead of getting wiped to null.
   useEffect(() => {
+    if (!conversationId) return;
     const activeConv = conversations.find((c) => c.id === conversationId);
-    const boundId = activeConv?.personaId ?? null;
+    if (!activeConv) return;
+    const boundId = activeConv.personaId ?? null;
     setActivePersonaId(boundId);
     if (!boundId) {
       setActivePersona(null);
       return;
     }
-    if (activePersona?.id === boundId) return;
+    if (activePersonaRef.current?.id === boundId) return;
     let cancelled = false;
     apiFetch("/api/auth/personas")
       .then((r) => (r.ok ? r.json() : null))
@@ -987,12 +993,14 @@ export default function ChatPage() {
       })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [conversationId, conversations, activePersona?.id]);
+  }, [conversationId, conversations]);
 
   // Reset per-character transient UI state whenever the character changes.
   useEffect(() => {
     setGreetingIndex(0);
     setSceneImages({});
+    setActivePersonaId(null);
+    setActivePersona(null);
   }, [characterId]);
 
   const greetingChoices = useMemo(() => {
@@ -1024,22 +1032,36 @@ export default function ChatPage() {
   }
 
   async function handleSelectPersona(persona: SavedPersona | null) {
+    const prevPersona = activePersonaRef.current;
+    const prevId = activePersonaId;
     setActivePersona(persona);
     const nextId = persona?.id ?? null;
     setActivePersonaId(nextId);
     const activeStoryId = conversationIdRef.current;
     if (activeStoryId) {
+      const prevConvs = conversationsRef.current;
+      commitConversations(
+        prevConvs.map((c) => (c.id === activeStoryId ? { ...c, personaId: nextId } : c))
+      );
       try {
         const res = await apiFetch(`/api/chat/${characterId}/conversations/${activeStoryId}`, {
           method: "PATCH",
           body: JSON.stringify({ personaId: nextId }),
         });
-        if (res.ok) {
-          commitConversations(
-            conversationsRef.current.map((c) => (c.id === activeStoryId ? { ...c, personaId: nextId } : c))
-          );
+        if (!res.ok) {
+          commitConversations(prevConvs);
+          setActivePersona(prevPersona);
+          setActivePersonaId(prevId);
+          showToast("Couldn't switch persona for this story.");
+          return;
         }
-      } catch { /* non-fatal */ }
+      } catch {
+        commitConversations(prevConvs);
+        setActivePersona(prevPersona);
+        setActivePersonaId(prevId);
+        showToast("Couldn't reach the server to switch persona.");
+        return;
+      }
     }
     showToast(persona ? `Roleplaying as ${persona.name}` : "Using default account persona");
   }
@@ -1154,7 +1176,11 @@ export default function ChatPage() {
           textareaRef.current?.focus();
         }
       };
-      rec.onerror = () => setListening(false);
+      rec.onerror = () => {
+        speechRecRef.current = null;
+        setListening(false);
+        showToast("Voice input stopped — check microphone permission.");
+      };
       rec.onend = () => {
         speechRecRef.current = null;
         setListening(false);
@@ -2855,28 +2881,59 @@ export default function ChatPage() {
                     {/* Inline generated scene art / selfie card */}
                     {sceneImages[m.id] && (
                       <div className="mt-2 max-w-sm rounded-2xl overflow-hidden border border-gold/25 bg-surface-card shadow-lg message-slide-in">
-                        <button
-                          type="button"
-                          onClick={() => setExpandedAvatar(resolveMediaUrl(sceneImages[m.id].url) || sceneImages[m.id].url)}
-                          className="block w-full focus-ring"
-                          title="Tap to expand image"
-                        >
-                          <img
-                            src={resolveMediaUrl(sceneImages[m.id].url) || sceneImages[m.id].url}
-                            alt={`${character.name} scene`}
-                            className="w-full max-h-80 object-cover"
-                          />
-                        </button>
-                        <div className="px-3 py-1.5 flex items-center justify-between text-[11px] text-parchment/60 bg-plum-deep/60">
-                          <span>{sceneImages[m.id].mode === "selfie" ? "🤳 Selfie" : "📸 Scene illustration"}</span>
+                        {sceneImages[m.id].failed ? (
+                          <div className="px-4 py-6 text-center text-xs text-parchment/60 bg-plum-deep/50">
+                            <p className="mb-2">Image couldn&apos;t load.</p>
+                            <button
+                              type="button"
+                              onClick={() => void onVisualizeMessage(m.id, sceneImages[m.id].mode)}
+                              disabled={Boolean(visualizingId)}
+                              className="px-3 py-1 rounded-full border border-gold/40 text-gold hover:bg-gold/10 disabled:opacity-50"
+                            >
+                              ↻ Retry
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
-                            onClick={() => void onVisualizeMessage(m.id, "selfie")}
-                            disabled={Boolean(visualizingId)}
-                            className="text-gold hover:underline disabled:opacity-50"
+                            onClick={() => setExpandedAvatar(resolveMediaUrl(sceneImages[m.id].url) || sceneImages[m.id].url)}
+                            className="block w-full focus-ring"
+                            title="Tap to expand image"
                           >
-                            Try selfie
+                            <img
+                              src={resolveMediaUrl(sceneImages[m.id].url) || sceneImages[m.id].url}
+                              alt={`${character.name} ${sceneImages[m.id].mode === "selfie" ? "selfie" : "scene"}`}
+                              className="w-full max-h-80 object-cover"
+                              onError={() =>
+                                setSceneImages((prev) =>
+                                  prev[m.id] ? { ...prev, [m.id]: { ...prev[m.id], failed: true } } : prev
+                                )
+                              }
+                            />
                           </button>
+                        )}
+                        <div className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] text-parchment/60 bg-plum-deep/60">
+                          <span>{sceneImages[m.id].mode === "selfie" ? "🤳 Selfie" : "📸 Scene illustration"}</span>
+                          <div className="flex items-center gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => void onVisualizeMessage(m.id, sceneImages[m.id].mode)}
+                              disabled={Boolean(visualizingId)}
+                              className="text-parchment/70 hover:text-gold disabled:opacity-50"
+                            >
+                              ↻ Redo
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void onVisualizeMessage(m.id, sceneImages[m.id].mode === "selfie" ? "scene" : "selfie")
+                              }
+                              disabled={Boolean(visualizingId)}
+                              className="text-gold hover:underline disabled:opacity-50"
+                            >
+                              {sceneImages[m.id].mode === "selfie" ? "Try scene" : "Try selfie"}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     )}

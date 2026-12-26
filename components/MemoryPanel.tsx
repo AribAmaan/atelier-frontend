@@ -114,6 +114,7 @@ export default function MemoryPanel({
   const [editLoreAlways, setEditLoreAlways] = useState(false);
 
   const loadSeqRef = useRef(0);
+  const loreLoadSeqRef = useRef(0);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const scopeTitle = conversationTitle?.trim() || "this story";
@@ -152,21 +153,23 @@ export default function MemoryPanel({
   );
 
   const loadLore = useCallback(async () => {
+    const seq = ++loreLoadSeqRef.current;
     setLoreLoading(true);
     setLoreError("");
     try {
       const qs = conversationId ? `?conversationId=${encodeURIComponent(conversationId)}` : "";
       const res = await apiFetch(`/api/chat/${characterId}/lore${qs}`);
       const data = await res.json().catch(() => ({}));
+      if (seq !== loreLoadSeqRef.current) return;
       if (!res.ok) {
         setLoreError(data.error || "Couldn't load lorebook.");
         return;
       }
       setLoreEntries(Array.isArray(data.entries) ? (data.entries as LoreEntry[]) : []);
     } catch {
-      setLoreError("Couldn't reach the server.");
+      if (seq === loreLoadSeqRef.current) setLoreError("Couldn't reach the server.");
     } finally {
-      setLoreLoading(false);
+      if (seq === loreLoadSeqRef.current) setLoreLoading(false);
     }
   }, [characterId, conversationId]);
 
@@ -268,6 +271,7 @@ export default function MemoryPanel({
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.entry) {
         setLoreEntries((prev) => prev.map((e) => (e.id === entry.id ? (data.entry as LoreEntry) : e)));
+        onChanged?.();
       }
     } catch {
       setLoreError("Couldn't update lore entry.");
@@ -284,7 +288,9 @@ export default function MemoryPanel({
       const res = await apiFetch(`/api/chat/${characterId}/lore/${entry.id}`, { method: "DELETE" });
       if (res.ok) {
         setLoreEntries((prev) => prev.filter((e) => e.id !== entry.id));
+        if (editingLoreId === entry.id) setEditingLoreId(null);
         flashNotice(`Removed lore "${entry.title}".`);
+        onChanged?.();
       }
     } catch {
       setLoreError("Couldn't delete lore entry.");
@@ -296,6 +302,7 @@ export default function MemoryPanel({
   useEffect(() => {
     if (!open) {
       loadSeqRef.current += 1;
+      loreLoadSeqRef.current += 1;
       return;
     }
     setSearch("");
@@ -311,6 +318,8 @@ export default function MemoryPanel({
     setEditPinScope("global");
     setSavingPinId(null);
     setDeletingPinId(null);
+    setEditingLoreId(null);
+    setBusyLoreId(null);
     setConfirmForgetOpen(false);
     setNotice("");
     setActiveTab("memory");
